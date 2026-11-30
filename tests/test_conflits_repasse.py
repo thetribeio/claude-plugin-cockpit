@@ -1,7 +1,7 @@
 """Mon Studio suggests a full conflicts pass every 30 days (2026-11-19): python3 -m unittest discover -s tests
 
 Ingestion reports new conflicts to the register as it finds them, but not all of them. The tab and « Ce qui t'attend »
-therefore suggest a full pass (`/cockpit:conflits rattrapage`) once the register's « Dernier passage » is 30 days old
+therefore suggest a full pass (`/cockpit:conflits-rattrapage`) once the register's « Dernier passage » is 30 days old
 (`repasse_jours` in projet/.conflits/reglages.json, 1..365). Synthetic data, temporary HOME."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import datetime as dt
@@ -88,7 +88,7 @@ class Repasse(Base):
         self.assertEqual(l['titre'], 'Refaire une passe complète des conflits')
         self.assertIn("Dernier passage complet il y a 41 jours. L'ingestion signale les conflits au fil de l'eau, "
                       'mais pas tous : une passe complète rattrape le reste.', l['detail'])
-        self.assertEqual(l['copier'], '/cockpit:conflits rattrapage')
+        self.assertEqual(l['copier'], '/cockpit:conflits-rattrapage')
         self.assertIn('la session la plus récente du Studio', l['detail'])
         self.assertTrue(l['session'])
 
@@ -157,7 +157,7 @@ class Page(unittest.TestCase):
         self.assertIn('<strong>Dernier passage complet le 01/10</strong> · Dernier passage complet il y a 41 jours : '
                       "une nouvelle passe rattrape ce que l'ingestion n'a pas vu", html)
         self.assertIn('Refaire une passe complète ↗', html)
-        self.assertIn('data-copier="/cockpit:conflits rattrapage"', html)
+        self.assertIn('data-copier="/cockpit:conflits-rattrapage"', html)
         self.assertIn('data-sid="local_' + 'a' * 36 + '"', html)
 
     def test_with_the_conflicts_session_the_button_opens_it(self):

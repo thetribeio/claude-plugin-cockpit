@@ -62,22 +62,28 @@ class Base(unittest.TestCase):
         return json.loads((self.mon_studio / '.parc' / 'conflits-semaine.json').read_text(encoding='utf-8'))
 
     def relecture(self, maintenant=LUNDI + 86400):
-        c = self.p.conflits_du_projet(self.d, [])
+        c = self.p.conflits_du_projet(self.d, [], maintenant=maintenant)
         r = self.p.relecture_du_studio(self.d, c['dernier_passage'], None, maintenant)
         self.assertEqual(c['relecture']['etat'], r['etat'])      # the tab carries it
         return r
 
 
 class CeQueLeLundiNote(Base):
+    """What the background pass (matin.py conflits, 2026-11-27) notes of each Studio, and what the tab says of it."""
+    def passe(self, x=None, erreur=None):
+        with mock.patch.object(self.m, '_charger_conflits', return_value=self.conflits), \
+                mock.patch.object(self.conflits, 'passe_auto', return_value=x, side_effect=erreur):
+            return self.m.conflits_du_jour([self.d], LUNDI)
+
     def test_a_never_checked_studio_is_not_noted(self):
-        self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])
+        self.assertEqual(self.passe({'etat': 'ouverte', 'sujets': 3}), {})
         self.assertEqual(self.note()['studios'], {})
         self.assertIsNone(self.p.conflits_du_projet(self.d, [])['relecture'])
 
-    def test_a_pass_handed_to_the_morning_task(self):
+    def test_a_pass_not_judged_whole(self):
         self.verifie('2026-01-01')
-        passes = self.m.passes_du_jour(self.studios, LUNDI)
-        self.assertEqual(self.note()['studios'], {self.d: {'etat': 'ouverte', 'sujets': passes[0]['sujets']}})
+        self.passe({'etat': 'ouverte', 'sujets': 3, 'usd': 0.1})
+        self.assertEqual(self.note()['studios'][self.d]['etat'], 'jugee')
         r = self.relecture()
         self.assertEqual((r['etat'], r['a_jour'], r['le']), ('remise', False, '16/11'))
         self.assertIn('Relecture du 16/11 pas finie', r['texte'])
@@ -89,62 +95,50 @@ class CeQueLeLundiNote(Base):
         self.assertEqual(r['texte'], 'Relu le 16/11 : les nouveautés sont jugées.')
 
     def test_nothing_new(self):
-        self.verifie('2026-01-01')
-        with mock.patch.object(self.conflits, 'passe_du_matin', return_value=None), \
-                mock.patch.object(self.m, '_charger_conflits', return_value=self.conflits):
-            self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])
-        self.assertEqual(self.note()['studios'], {self.d: {'etat': 'rien'}})
+        self.verifie('2026-11-16')         # a re-read without a subject is a complete pass
+        self.passe({'etat': 'rien', 'sujets': 0, 'usd': 0.0})
+        self.assertEqual(self.note()['studios'][self.d]['etat'], 'rien')
         r = self.relecture()
         self.assertEqual((r['etat'], r['a_jour']), ('rien', True))
-        self.assertEqual(r['texte'], 'Relu le 16/11 : rien de nouveau depuis le passage complet du 01/01.')
+        self.assertEqual(r['texte'], 'Relu le 16/11 : rien de nouveau depuis le passage complet du 16/11.')
 
-    def test_an_active_ingestion_no_longer_skips_the_pass(self):
-        # 2026-11-23 (Q16): the detection after ingestion wrote nothing in twelve days; the morning pass reads anyway.
-        self.verifie('2026-01-01')
-        self.ingestion(LUNDI - 86400)
-        passes = self.m.passes_du_jour(self.studios, LUNDI)
-        self.assertEqual(self.note()['studios'], {self.d: {'etat': 'ouverte', 'sujets': passes[0]['sujets']}})
+    def test_cases_settled_by_the_studio_are_said(self):
+        self.verifie('2026-11-16')
+        self.passe({'etat': 'rien', 'sujets': 0, 'usd': 0.01, 'tranches': [('C3', 'x.md'), ('C4', 'y.md')]})
+        self.assertIn('2 conflits tranchés par le Studio, dans le journal.', self.relecture()['texte'])
 
     def test_too_large(self):
         self.verifie('2026-01-01')
-        self.conflits.PASSE_MATIN_CARACTERES = 100
-        with mock.patch.object(self.m, '_charger_conflits', return_value=self.conflits):
-            self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])
+        self.passe({'etat': 'trop', 'sujets': 5, 'caracteres': 9})
         x = self.note()['studios'][self.d]
-        self.assertEqual(x['etat'], 'trop')
-        self.assertGreater(x['sujets'], 0)
+        self.assertEqual((x['etat'], x['sujets_relus']), ('trop', 5))
         r = self.relecture()
-        self.assertEqual((r['etat'], r['a_jour'], r['sujets']), ('trop', False, x['sujets']))
+        self.assertEqual((r['etat'], r['a_jour'], r['sujets_relus']), ('trop', False, 5))
         self.assertIn('Relecture du 16/11 pas faite', r['texte'])
-        self.assertIn("plus que ce qu'un point du matin relit", r['texte'])
 
     def test_a_complete_pass_the_same_day_replaces_too_large(self):
         self.verifie('2026-01-01')
-        self.conflits.PASSE_MATIN_CARACTERES = 100
-        with mock.patch.object(self.m, '_charger_conflits', return_value=self.conflits):
-            self.m.passes_du_jour(self.studios, LUNDI)
+        self.passe({'etat': 'trop', 'sujets': 5})
         self.verifie('2026-11-16')         # the catch-up, judged whole later that Monday
         r = self.relecture()
         self.assertEqual((r['etat'], r['a_jour']), ('faite', True))
-        self.assertEqual(r['texte'], 'Relu le 16/11 : les nouveautés sont jugées.')
 
-    def test_a_failure_is_noted_and_never_stops_the_morning_point(self):
+    def test_a_failure_is_noted(self):
         self.verifie('2026-01-01')
-        with mock.patch.object(self.conflits, 'passe_du_matin', side_effect=RuntimeError('lecture')), \
-                mock.patch.object(self.m, '_charger_conflits', return_value=self.conflits):
-            self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])
-        self.assertEqual(self.note()['studios'], {self.d: {'etat': 'erreur'}})
+        self.passe(erreur=RuntimeError('lecture'))
+        self.assertEqual(self.note()['studios'][self.d]['etat'], 'erreur')
         r = self.relecture()
         self.assertEqual((r['etat'], r['a_jour']), ('erreur', False))
         self.assertIn('Relecture du 16/11 en échec', r['texte'])
 
 
 class SansNoteDuLundi(Base):
+    # Since 2026-11-27 a working day without a complete pass is said (test_conflits_passe_quotidienne.py).
     def test_no_re_read_yet(self):
         self.verifie()
         r = self.relecture()
-        self.assertEqual((r['etat'], r['a_jour'], r['le']), ('aucune', False, ''))
-        self.assertEqual(r['texte'], '')
+        self.assertEqual((r['etat'], r['a_jour'], r['le'], r['jours_sans_passe']), ('manquee', False, '', 4))
+        self.assertTrue(r['texte'].startswith('Aucune passe lancée depuis le 10/11'), r['texte'])
 
     def test_a_marker_of_an_earlier_version_gives_the_ingestion_as_the_reason(self):
         self.verifie()
@@ -152,10 +146,10 @@ class SansNoteDuLundi(Base):
         (self.mon_studio / '.parc' / 'conflits-semaine.json').write_text(
             json.dumps({'semaine': '2026-S47', 'le': '2026-11-16T07:35:29'}), encoding='utf-8')
         r = self.relecture()
-        self.assertEqual((r['etat'], r['a_jour']), ('aucune', False))
-        self.assertEqual(r['texte'], '')
+        self.assertEqual((r['etat'], r['a_jour']), ('manquee', False))
+        self.assertNotIn('ingestion', r['texte'])
         r = self.relecture(LUNDI + 9 * 86400)
-        self.assertEqual(r['texte'], '')
+        self.assertNotIn('ingestion', r['texte'])
 
     def test_the_ingestion_read_from_the_snapshot_when_the_drive_refuses(self):
         self.verifie()
@@ -167,7 +161,7 @@ class SansNoteDuLundi(Base):
             self.assertFalse(self.p.ingestion_recente(self.d, garde, LUNDI + 9 * 86400))
             self.assertIsNone(self.p.ingestion_recente(self.d, {}, LUNDI + 86400))
             # Not known: no sentence at all.
-            self.assertEqual(self.p.relecture_du_studio(self.d, '10/11/2026', {}, LUNDI + 86400)['texte'], '')
+            self.assertNotIn('ingestion', self.p.relecture_du_studio(self.d, '10/11/2026', {}, LUNDI + 86400)['texte'])
 
     def test_a_complete_pass_after_the_monday_replaces_its_note(self):
         self.verifie('2026-11-18')

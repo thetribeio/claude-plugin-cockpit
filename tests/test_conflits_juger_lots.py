@@ -69,7 +69,7 @@ class Base(unittest.TestCase):
     def cli(self, faux, *args):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), unittest.mock.patch.object(conflits, 'appel_tete', self._appel(faux)):
-            code = conflits.main(['juger-lots', str(self.chemin), *args])
+            code = conflits.main(F.avec_studio(['juger-lots', self.chemin, *args], self.studio))
         return code, out.getvalue()
 
     @staticmethod
@@ -83,7 +83,7 @@ class Base(unittest.TestCase):
 class LaCommande(Base):
     def test_the_call_carries_nothing_but_the_brief_and_the_batch(self):
         faux = Faux()
-        conflits.juger_les_lots(self.chemin, executer=faux)
+        conflits.juger_les_lots(self.chemin, executer=faux, studio=self.studio)
         self.assertTrue(faux.appels)
         a = faux.appels[0]
         cmd = a['cmd']
@@ -124,7 +124,7 @@ class LeJugement(Base):
     def test_a_title_with_a_code_is_asked_again_for_that_subject_only(self):
         mauvais = dict(BONS['S2'], titre='Remise PRJ-2 relevée')
         faux = Faux([reponse([BONS['S1'], mauvais, BONS['S3']]), reponse([BONS['S2']])])
-        r = conflits.juger_les_lots(self.chemin, executer=faux)
+        r = conflits.juger_les_lots(self.chemin, executer=faux, studio=self.studio)
         self.assertEqual(r['a_refaire'], [])
         self.assertEqual(len(faux.appels), 2)
         second = faux.appels[1]['entree']
@@ -143,14 +143,14 @@ class LeJugement(Base):
 
     def test_a_failed_call_costs_nothing_more_and_is_said(self):
         faux = Faux([reponse([], usd=0.0, code=1, erreur=True)] * 2)
-        r = conflits.juger_les_lots(self.chemin, executer=faux)
+        r = conflits.juger_les_lots(self.chemin, executer=faux, studio=self.studio)
         self.assertEqual(r['a_refaire'], [1])
         self.assertTrue(r['resultats'][0]['erreurs'])
 
     def test_a_judged_batch_is_not_paid_twice(self):
-        conflits.juger_les_lots(self.chemin, executer=Faux())
+        conflits.juger_les_lots(self.chemin, executer=Faux(), studio=self.studio)
         faux = Faux()
-        r = conflits.juger_les_lots(self.chemin, executer=faux)
+        r = conflits.juger_les_lots(self.chemin, executer=faux, studio=self.studio)
         self.assertEqual(faux.appels, [])
         self.assertEqual(r['a_refaire'], [])
 

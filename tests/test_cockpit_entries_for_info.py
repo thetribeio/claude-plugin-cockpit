@@ -1,10 +1,10 @@
 """« Pour info : ce qui est entré au Studio » (PM, Q34 of 2026-11-06): python3 -m unittest discover -s tests
 
 Grouped by project, one short line per entry (its own short title, else its first twelve words), its origin (« Slack
-#canal · Alex », « Mail · Robin », « Drive », « Fichier du Studio »), the detail on a click, one button: the task it
-created (« Voir la tâche », the board's line highlighted), else its source link, else the Studio's file unfolded in the
+#canal · Alex », « Mail · Robin », « Drive », « Fichier du Studio »), the detail on a click, one button: its source link, else the Studio's file unfolded in the
 page (« Lire », read-only tool `lire`: text only, capped, escaped, never raw HTML), else the Studio's session. « Fait »
-hides it for good (`clore`), « Tout vu » the whole group. Studios, files and pages here are synthetic."""
+hides it for good (`clore`), « Tout vu » the whole group. An entry that gave a request « À toi » is not listed: the
+request is on the board under its own title (PM, 2026-11-27), open or closed. Studios, files and pages here are synthetic."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import json
 import os
@@ -52,15 +52,14 @@ class Titles(Base):
 
 
 class Entries(Base):
-    def test_live_entries_carry_title_origin_and_the_task_they_created(self):
+    def test_live_entries_carry_title_and_origin_and_skip_the_one_that_made_a_request(self):
         self.runs(self.alpha, (FRIDAY, NOUVEAU))
         out = self.compute()
         m = self.p.matin_pour_la_page(MONDAY, self.metas, out)
         e = {x['titre']: x for x in m['entre_studio']}
-        tache = next(l['cle'] for l in self.block(out)['lignes'] if l['type'] == 'a_toi')
-        self.assertEqual(e['Devis de Robin reçu']['tache'], tache)
-        self.assertEqual(e['Devis de Robin reçu']['origine'], 'Mail · Robin')
-        self.assertEqual(e['CR du COPIL rangé']['tache'], None)
+        # Same Gmail link as the request « Répondre à Robin sur le devis »: on the board, not here (PM, 2026-11-27).
+        self.assertNotIn('Devis de Robin reçu', e)
+        self.assertNotIn('tache', e['CR du COPIL rangé'])
         self.assertEqual(e['CR du COPIL rangé']['lien'], '3-dev/cr.md')
         self.assertEqual(e['CR du COPIL rangé']['origine'], 'Slack #alpha-interne · Alex, Robin')
         vieux = next(x for x in m['entre_studio'] if x['detail'].startswith('Slack #alpha-interne (Alex, 30/10 10:12)'))
@@ -75,6 +74,16 @@ class Entries(Base):
         m = self.p.matin_pour_la_page(MONDAY + 120, self.metas, out)
         self.assertNotIn(cle, [x['cle'] for x in m['entre_studio']])
         self.assertEqual(self.block(out)['fermees_depuis_hier'], 0)
+
+    def test_the_entry_of_a_closed_request_does_not_come_back(self):
+        self.runs(self.alpha, (FRIDAY, NOUVEAU))
+        out = self.compute()
+        tache = next(l['cle'] for l in self.block(out)['lignes'] if l['type'] == 'a_toi')
+        self.p.fermer(tache, MONDAY + 60)
+        out = self.compute(MONDAY + 120)
+        self.assertFalse([l for l in self.block(out)['lignes'] if l['cle'] == tache])
+        m = self.p.matin_pour_la_page(MONDAY + 120, self.metas, out)
+        self.assertNotIn('Devis de Robin reçu', [x['titre'] for x in m['entre_studio']])
 
 
 def rapport(*puces):
@@ -214,21 +223,21 @@ class Page(unittest.TestCase):
                  'session': MAIL, 'repli': False, 'echeance': None, 'lien': 'https://mail.google.com/m1', 'dossier': '/S/Alpha'}]}]}
         entrees = [
             {'cle': 'eeeeeeeeeee1', 'projet': 'Alpha', 'titre': 'Devis de Robin reçu', 'detail': 'Mail de Robin avec le devis',
-             'origine': 'Mail · Robin', 'lien': 'https://mail.google.com/m1', 'tache': 'aaaaaaaaaaa1', 'dossier': '/S/Alpha'},
+             'origine': 'Mail · Robin', 'lien': 'https://mail.google.com/m1', 'dossier': '/S/Alpha'},
             {'cle': 'eeeeeeeeeee2', 'projet': 'Alpha', 'titre': 'CR rangé', 'detail': 'le CR', 'origine': 'Fichier du Studio',
-             'lien': '3-dev/cr.md', 'tache': None, 'dossier': '/S/Alpha'},
+             'lien': '3-dev/cr.md', 'dossier': '/S/Alpha'},
             {'cle': 'eeeeeeeeeee3', 'projet': 'Beta', 'titre': 'Maquette v2', 'detail': 'nouvelle version', 'origine': 'Drive',
-             'lien': 'https://docs.google.com/d/1', 'tache': None, 'dossier': '/S/Beta'},
+             'lien': 'https://docs.google.com/d/1', 'dossier': '/S/Beta'},
             {'cle': 'eeeeeeeeeee4', 'projet': 'Beta', 'titre': 'Sans source', 'detail': 'rien', 'origine': '',
-             'lien': '', 'tache': None, 'dossier': '/S/Beta', 'session': MAIL}]
+             'lien': '', 'dossier': '/S/Beta', 'session': MAIL}]
         return dict({'lignes': [], 'liste_projets': liste, 'outils': ['lignes', 'clore', 'lire'],
                      'matin': {'etat': 'pas_passe', 'entre_studio': entrees, 'demandes': []}}, **more)
 
     def test_one_button_per_entry(self):
         h = self.run_page(**self.payload())['matin']
         rows = {r.split('</span>')[0].split('>')[-1]: r for r in h.split('<li class="entree">')[1:]}
-        self.assertIn('data-voir-tache="aaaaaaaaaaa1"', rows['Devis de Robin reçu'])
-        self.assertNotIn('Gmail ↗', rows['Devis de Robin reçu'])
+        self.assertIn('Gmail ↗', rows['Devis de Robin reçu'])
+        self.assertNotIn('Voir la tâche', h)
         self.assertIn('data-lire="eeeeeeeeeee2"', rows['CR rangé'])
         self.assertNotIn('data-fichier', rows['CR rangé'])
         self.assertIn('>Drive ↗</a>', rows['Maquette v2'])
@@ -237,18 +246,6 @@ class Page(unittest.TestCase):
             self.assertEqual(r.count('data-clore='), 1)   # « Fait »
         self.assertIn('data-tout-vu="Alpha"', h)
         self.assertIn('<span class="source">· Mail · Robin</span>', h)
-
-    def test_the_task_button_goes_to_the_board_line(self):
-        out = self.run_page(**self.payload(cliquer=[['data-onglet', 'matin'], ['data-voir-tache', 'aaaaaaaaaaa1']]))
-        self.assertEqual(out['ongletTableauSelected'], 'true')
-        self.assertIn('class="nouveau-studio surligne" data-demande="aaaaaaaaaaa1"', out['tableau'])
-
-    def test_a_task_closed_meanwhile_falls_back_to_the_source(self):
-        p = self.payload()
-        p['liste_projets']['projets'][0]['lignes'] = []
-        h = self.run_page(**p)['matin']
-        self.assertNotIn('data-voir-tache', h)
-        self.assertIn('Gmail ↗', h)
 
     def test_read_unfolds_the_file_escaped(self):
         texte = "# CR du COPIL\n\n- point **un**\n- point deux\n\n<script>alert(1)</script> et `code`\n"

@@ -207,7 +207,7 @@ class EpicPasPousse(unittest.TestCase):
         self.studio = os.path.join(self.d, 'Drive partagés', '3. Clients', 'ACME (Client)', 'Studio - Client')
 
     def epic(self, nom, pousse):
-        e = os.path.join(self.studio, 'backlog', 'myskills', nom)
+        e = os.path.join(self.studio, 'backlog', 'parcours', nom)
         os.makedirs(os.path.join(e, 'pret-a-dev', '05-jira', 'adf'))
         if pousse:
             pathlib.Path(e, 'pret-a-dev', '05-jira', 'cles-jira.json').write_text('{}')
@@ -242,7 +242,7 @@ class EpicPasPousse(unittest.TestCase):
 
     def test_relative_path_resolves_against_the_session_folder(self):
         self.epic('EPS-004-y', False)
-        t = self.transcript({'file_path': 'backlog/myskills/EPS-004-y/pret-a-dev/a.md'})
+        t = self.transcript({'file_path': 'backlog/parcours/EPS-004-y/pret-a-dev/a.md'})
         self.assertEqual(rg.epic_en_attente(t, self.studio), 'EPS-004-y')
         self.assertEqual(rg.epic_en_attente(t, None), '')
 
@@ -269,7 +269,7 @@ class EpicPasPousse(unittest.TestCase):
 
     def test_epic_sheet_being_written_keeps_the_session_even_beside_a_pushed_epic(self):
         modele = self.epic('EPS-001-pousse', True)
-        fiche = os.path.join(self.studio, 'backlog', 'myskills', 'EPS-007-en-cours')
+        fiche = os.path.join(self.studio, 'backlog', 'parcours', 'EPS-007-en-cours')
         os.makedirs(os.path.join(fiche, 'fiche-epic'))
         t = self.transcript({'file_path': modele + '/pret-a-dev/01-tickets/t.md'},
                             {'file_path': fiche + '/fiche-epic/fiche.md'})

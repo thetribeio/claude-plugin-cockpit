@@ -71,8 +71,8 @@ Answering an authorization from the page is off by default, and nothing here tur
                                            (hooks/format_questions.py; on by default, desktop app sessions only)
     switch controle-fin-de-tour on|off     controle_fin_de_tour: a last message that ends with neither « À trancher »
                                            nor « Rien à faire de ton côté » is sent back once (same hook; on by default)
-    switch reglage-ouverture on|off        reglage_ouverture: on a session's first message, Claude sets its own model
-                                           and effort per the scale (hooks/reglage_ouverture.py; on by default)
+    switch reglage-ouverture on|off        reglage_ouverture: on a session's first message, Claude says which model
+                                           and effort fit, per the scale (hooks/reglage_ouverture.py; on by default)
     switch controle-bareme on|off          controle_bareme: an Opus or Fable sub-agent without « [modèle justifié] », a
                                            launched session without a model or in Fable without « [fable demandé] » is
                                            refused (hooks/bareme_modele.py; on by default)
@@ -1103,8 +1103,8 @@ def plan():
         lines.append('renverrait une fois la session finir par « À trancher » ou « Rien à faire de ton côté » quand '
                      'son dernier message ne finit par aucun des deux (« coupe le contrôle de fin de tour » l\'arrête)')
     if state.get('reglage_ouverture') is not False:
-        lines.append('dirait à chaque session, à son premier message, de régler elle-même son modèle et son effort selon '
-                     'le barème et de l\'annoncer en une ligne, ton accord demandé seulement pour Fable et Opus high '
+        lines.append('dirait à chaque session, à son premier message, quel modèle et quel effort conviennent selon '
+                     'le barème, en une ligne, à toi de le changer dans le menu du modèle '
                      '(« coupe le réglage d\'ouverture » l\'arrête)')
     if state.get('controle_bareme') is not False:
         lines.append('refuserait un sous-agent en Opus ou Fable sans raison donnée, et une session lancée en Fable sans '

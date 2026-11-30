@@ -205,7 +205,7 @@ class Page(unittest.TestCase):
     def test_the_project_tab_has_a_line_to_the_session_when_cases_are_open(self):
         out = self.run_page(self.vue())
         self.assertFalse(out['projetPrincipalHidden'])
-        self.assertIn('1 conflit ouvert', out['projetLigneConflits'])
+        self.assertIn('1 conflit attend ta décision', out['projetLigneConflits'])
         self.assertIn('data-sid="local_' + '1' * 36 + '"', out['projetLigneConflits'])
 
     def test_without_session_the_button_says_how_to_create_it(self):

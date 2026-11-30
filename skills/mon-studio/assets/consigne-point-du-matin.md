@@ -78,4 +78,4 @@ Ta réponse tient en une ligne : le nombre d'éléments par bloc, ou la raison p
 
 # 6. Les conflits
 
-Si `preparer` donne `conflits`, une fois le point écrit, suis `conflits_consigne` (outil `conflits_juger` du connecteur mon-studio).
+Rien à faire : `preparer` lance seul la passe des conflits, en arrière-plan. N'en parle pas dans le point.

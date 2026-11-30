@@ -258,7 +258,6 @@ textarea.demande-ranger { width:100%; box-sizing:border-box; font:14px var(--f-m
    cells and the bold part, in the narrow first column, wrapped one character per line (PM, 2026-11-20). */
 #bloc-matin ul.liste .lu li, #bloc-mise-en-route ul.liste .lu li { display:list-item; padding:2px 0; border-top:0; background:none }
 #bloc-matin .lu ul, #bloc-matin .lu ol { margin:4px 0; padding-left:20px } #bloc-matin .lu pre { white-space:pre-wrap; font:14px var(--f-mono) }
-tr.surligne td { background:var(--soft); box-shadow:inset 3px 0 0 var(--accent) }
 tr.retiree td { background:var(--soft); color:var(--muted) }
 tr.retiree .titre { text-decoration:line-through }
 @media (max-width:720px) {
@@ -392,7 +391,7 @@ tr.retiree .titre { text-decoration:line-through }
     auto: { actif: false, demandes: [], decisions: [] }, envoyes: {}, parSession: {},
     att: { actif: false, attentes: [] }, repondues: {}, repParSession: {}, vues: {}, echeance: 0,
     projet: FIXE, vue: null, clore: false, closes: {}, matinFaits: {}, reglesOuvert: false,
-    onglet: "tableau", entreOuverts: {}, lus: {}, lire: false, surligne: null, etapesCopiees: {}, rangerCopie: 0 };   // l'onglet n'est jamais retenu : chaque ouverture montre le tableau
+    onglet: "tableau", entreOuverts: {}, lus: {}, lire: false, etapesCopiees: {}, rangerCopie: 0 };   // l'onglet n'est jamais retenu : chaque ouverture montre le tableau
   var BASCULE_MS = 1000;   // un bouton qui vient de changer reste inactif une seconde : jamais un clic sur le mauvais sens
   // « ok » confirms a gesture done elsewhere: « C'est fait » (PM, 2026-11-17), the session still receives « Qn ok ».
   var LIBELLE_CHOIX = { go: "Go", oui: "Oui", ok: "C'est fait" };
@@ -997,8 +996,7 @@ tr.retiree .titre { text-decoration:line-through }
         : ecoulee;
       if (estMail(l)) quand = '<span class="recu" title="' + esc(recuDit(l).long) + '">' + esc(recuDit(l).court) + "</span>" + quand;
       var cle = cleDe(l), ouvert = !!etat.deplies[cle], corps = detail(l);
-      var surligne = l.a_toi && etat.surligne && etat.surligne.cle === l.cle && Date.now() - etat.surligne.t < SURLIGNE_MS;
-      return '<tr class="' + (nouveauStudio ? "nouveau-studio" : "") + (surligne ? " surligne" : "") + '"' + (premier ? ancre(l.studio) : "") +
+      return '<tr class="' + (nouveauStudio ? "nouveau-studio" : "") + '"' + (premier ? ancre(l.studio) : "") +
         (l.a_toi ? ' data-demande="' + esc(l.cle) + '"' : "") + (corps ? ' data-deplier="' + esc(cle) + '" tabindex="0" aria-expanded="' + ouvert + '"' : "") + ">" +
         '<td class="studio">' + (nouveauStudio ? esc(l.studio) : "") + "</td>" +
         '<td class="session">' + session + "</td>" +
@@ -1318,7 +1316,7 @@ tr.retiree .titre { text-decoration:line-through }
   function boutonPreparerConflits(c) {
     var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
     if (!sid || !etat.mcp || c.verification !== "jamais" || (c.premiere && c.premiere.pret)) return "";
-    return ' <button type="button" class="voir" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits préparer" title="Ouvre la session, texte copié : colle-le, l\'aperçu se prépare sans rien te demander d\'autre que le coût">Préparer l\'aperçu ↗</button>';
+    return ' <button type="button" class="voir" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage préparer" title="Ouvre la session, texte copié : colle-le, l\'aperçu se prépare sans rien te demander d\'autre que le coût">Préparer l\'aperçu ↗</button>';
   }
   function boutonSessionConflits(c) {
     return boutonSessionConflitsSeul(c) + boutonPreparerConflits(c);
@@ -1329,7 +1327,12 @@ tr.retiree .titre { text-decoration:line-through }
         : "Session « " + esc(c.session.titre) + " »";
     }
     if (c.session_studio && etat.mcp && c.verification === "jamais") {
-      return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits rattrapage" title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle crée la session des conflits">Vérifier ce Studio ↗</button>';
+      return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits-rattrapage" title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle crée la session des conflits">Vérifier ce Studio ↗</button>';
+    }
+    // No live session of the conflicts (2026-11-27: the tab opened an archived ingestion run): the Studio's most recent
+    // session, the command copied, which opens the one where the PM settles.
+    if (c.session_studio && etat.mcp) {
+      return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits" title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle ouvre la session où tu tranches">Trancher dans une session ↗</button>';
     }
     return "Pas encore de session « " + esc(c.titre_session) + " ». Pour la créer : ouvre une session dans le dossier du Studio et lance <code>" + esc(c.commande || "/cockpit:conflits") + "</code>.";
   }
@@ -1337,7 +1340,7 @@ tr.retiree .titre { text-decoration:line-through }
   function boutonRepasseConflits(c) {
     var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
     if (!sid || !etat.mcp) return "";
-    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits rattrapage" title="Ouvre la session, texte copié : colle-le, la passe complète rattrape ce que l\'ingestion n\'a pas vu">Refaire une passe complète ↗</button>';
+    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage" title="Ouvre la session, texte copié : colle-le, la passe complète rattrape ce que l\'ingestion n\'a pas vu">Refaire une passe complète ↗</button>';
   }
   function valeurConflit(nom, x) {
     return '<div class="valeur">' + nom + " : <strong>" + esc(x.texte) + "</strong> (" + esc(x.source) + ", " + esc(x.date) + ")</div>";
@@ -1365,7 +1368,7 @@ tr.retiree .titre { text-decoration:line-through }
     var rp = c.repasse && c.repasse.due ? c.repasse : null;
     if (rp) parts.push("Dernier passage complet il y a " + rp.jours + " jours : une nouvelle passe rattrape ce que l'ingestion n'a pas vu");
     if (!parts.length) return "";
-    return '<p class="pour-info"><strong>' + parts[0] + "</strong>" + parts.slice(1).map(function (x) { return " · " + x; }).join("") + "</p>" + (rp ? "<p>" + boutonRepasseConflits(c) + "</p>" : "");
+    return '<p class="pour-info"><strong>' + parts[0] + "</strong>" + parts.slice(1).map(function (x) { return " · " + x; }).join("") + "</p>" + (rp || (r && r.rattrapage) ? "<p>" + boutonRepasseConflits(c) + "</p>" : "");
   }
   // The journal of the register: what was settled, when, by whom (the PM's own words when kept). No code.
   var CHOIX_LISIBLE = { "remplacer": "remplacé", "à confirmer avec le client": "à confirmer avec le client", "simple discussion": "gardé tel quel" };
@@ -1389,8 +1392,12 @@ tr.retiree .titre { text-decoration:line-through }
     var cas = ouvrirConflits(c), enCours = enCoursConflits(c), actives = activesConflits(c), nCas = cas.length, n = nCas + compteesConflits(c).length, conflits = etat.ongletProjet === "conflits";
     // The dot counts the new cases, not shown to the PM yet in the conflicts session (PM, 2026-11-10).
     var nv = c && c.nouveaux ? c.nouveaux : 0;
+    if (conflits && nv && etat.mcp && c.max_id && etat.projet && etat.conflitsVus !== etat.projet + "#" + c.max_id) {
+      etat.conflitsVus = etat.projet + "#" + c.max_id;
+      etat.mcp.callTool(SERVEUR, "projet", { dossier: etat.projet, conflits_vus: c.max_id }, { cache: false }).catch(function () {});
+    }
     $("projet-onglet-conflits").innerHTML = "Conflits" + (nv ? ' <span class="pastille">' + nv + "</span>" : "");
-    $("projet-onglet-conflits").setAttribute("aria-label", nv ? "Conflits · " + nv + (nv > 1 ? " nouveaux" : " nouveau") + ", " + n + " ouverts" : n ? "Conflits · " + n + " ouverts" : "Conflits");
+    $("projet-onglet-conflits").setAttribute("aria-label", nv ? "Conflits · " + nv + (nv > 1 ? " nouveaux" : " nouveau") + ", " + n + (n > 1 ? " attendent ta décision" : " attend ta décision") : n ? "Conflits · " + n + (n > 1 ? " attendent ta décision" : " attend ta décision") : "Conflits");
     $("projet-onglet-projet").setAttribute("aria-selected", String(!conflits));
     $("projet-onglet-conflits").setAttribute("aria-selected", String(conflits));
     $("projet-onglet-projet").setAttribute("tabindex", conflits ? "-1" : "0");
@@ -1398,10 +1405,11 @@ tr.retiree .titre { text-decoration:line-through }
     $("projet-principal").hidden = conflits;
     $("projet-conflits").hidden = !conflits;
     $("projet-ligne-conflits").hidden = !n;
-    $("projet-ligne-conflits").innerHTML = n ? "<strong>" + n + (n > 1 ? " conflits ouverts" : " conflit ouvert") + "</strong>" +
-      (nv ? " dont " + nv + (nv > 1 ? " nouveaux" : " nouveau") : "") + (nCas ? " · " + nCas + " dans le registre du Studio" : "") +
-      (compteesConflits(c).length ? " · dont " + compteesConflits(c).length + (compteesConflits(c).length > 1 ? " questions de la session" : " question de la session") : "") +
-      (c.relance ? " · à relancer : " + esc(c.raison) : "") + " · " +
+    // One number (PM, 2026-11-27, 2026-11-29): the conflicts that wait for the PM himself, the same as
+    // `conflits.py compte` (those waiting for the client are said apart); the dot of the tab says what is new, the
+    // reminder lives in « Ce qui t'attend ».
+    $("projet-ligne-conflits").innerHTML = n ? "<strong>" + n + (n > 1 ? " conflits attendent ta décision" : " conflit attend ta décision") + "</strong>" +
+      (c && c.client ? ", " + c.client + (c.client > 1 ? " attendent le client" : " attend le client") : "") + " · " +
       (nCas ? boutonSessionConflits(c) : boutonRepondre(compteesConflits(c)[0].session, compteesConflits(c)[0].session_titre, "Répondre dans")) : "";
     if (!c) { $("projet-conflits").innerHTML = '<p class="empty">Registre des conflits pas encore lu.</p>'; return; }
     // The register's session button, unless another session is the one settling (no « pas encore de session » then).
@@ -1609,7 +1617,8 @@ tr.retiree .titre { text-decoration:line-through }
     $("bloc-conflits").hidden = !visible;
     if (!visible) return;
     $("bloc-conflits").innerHTML = liste.length ? '<ul class="conflits">' + liste.map(function (x) {
-      var compte = x.ouverts + (x.ouverts > 1 ? " conflits ouverts" : " conflit ouvert") +
+      var compte = x.ouverts + (x.ouverts > 1 ? " conflits attendent ta décision" : " conflit attend ta décision") +
+        (x.client ? ", " + x.client + (x.client > 1 ? " attendent le client" : " attend le client") : "") +
         (x.nouveaux ? " · <strong>" + x.nouveaux + (x.nouveaux > 1 ? " nouveaux" : " nouveau") + "</strong>" : "") +
         (x.a_traiter && x.a_traiter.evident ? " · " + x.a_traiter.evident + (x.a_traiter.evident > 1 ? " évidents, validés d'un coup" : " évident, validé d'un coup") : "");
       return "<li><strong>" + esc(x.nom) + "</strong>" + '<div class="valeur">' + compte + "</div>" +
@@ -1675,21 +1684,14 @@ tr.retiree .titre { text-decoration:line-through }
   }
   // « Pour info : ce qui est entré au Studio » : ce qui est arrivé sur ses projets sans lui,
   // et quoi en faire en deux clics au plus. Groupé par projet (« Tout vu »), une ligne courte par entrée (titre,
-  // origine), le détail au clic sur la ligne, un seul bouton : la tâche qu'elle a créée, sinon sa source (lien https),
-  // sinon le fichier du Studio déplié dans la page (« Lire », outil « lire »), sinon la session du Studio. « Fait » la
-  // cache pour de bon (outil « clore »), « Tout vu » tout le groupe.
+  // origine), le détail au clic sur la ligne, un seul bouton : sa source (lien https), sinon le fichier du Studio
+  // déplié dans la page (« Lire », outil « lire »), sinon la session du Studio. « Fait » la cache pour de bon (outil
+  // « clore »), « Tout vu » tout le groupe. Une entrée qui a créé une demande « À toi » n'est pas ici : la demande est
+  // au tableau, sous son propre titre (PM, 2026-11-27 : « Voir la tâche » menait à une ligne qu'il ne reconnaissait pas).
   var ENTREES_TITRE = "Pour info : ce qui est entré au Studio";
   var ENTREES_SOUS = "Pour info. Ce qui te demande un geste est dans le tableau.";
-  var SURLIGNE_MS = 2500;
   function entreesOuvertes(m) { return ((m && m.entre_studio) || []).filter(function (x) { return !etat.closes[x.cle]; }); }
-  function demandeOuverte(cle) {
-    var pj = etat.donnees && etat.donnees.liste_projets;
-    return !etat.closes[cle] && ((pj && pj.projets) || []).some(function (p) {
-      return (p.lignes || []).some(function (l) { return l.type === "a_toi" && l.cle === cle; });
-    });
-  }
   function boutonEntree(x) {
-    if (x.tache && demandeOuverte(x.tache)) return '<button type="button" class="act k-task" data-voir-tache="' + esc(x.tache) + '" title="La demande que cette entrée a créée, dans le tableau">Voir la tâche</button>';
     if (/^https:\/\//.test(x.lien || "")) return boutonSource(x);
     if (fichierTexte(x.lien) && x.dossier && etat.mcp && etat.lire) {
       return '<button type="button" class="act k-task" data-lire="' + esc(x.cle) + '" aria-expanded="' + !!etat.lus[x.cle] + '" title="' + esc(x.lien) + '">' + (etat.lus[x.cle] ? "Replier" : "Lire") + "</button>";
@@ -1802,15 +1804,6 @@ tr.retiree .titre { text-decoration:line-through }
     }
     if (etat.donnees) rendre();
     try { await etat.mcp.invalidate(SERVEUR, "lignes"); } catch (x) {}
-  }
-  // « Voir la tâche » : l'onglet Tableau, la ligne de la demande mise en évidence un instant, et amenée à l'écran.
-  function voirTache(cle) {
-    etat.surligne = { cle: cle, t: Date.now() };
-    etat.onglet = "tableau";
-    if (etat.donnees) rendre();
-    var tr = document.querySelector ? document.querySelector('tr[data-demande="' + cle + '"]') : null;
-    if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: "center" });
-    setTimeout(function () { etat.surligne = null; if (etat.donnees) rendre(); }, SURLIGNE_MS + 50);
   }
   function rendreMatin(m) {
     rendreOnglets(m);
@@ -2348,12 +2341,6 @@ tr.retiree .titre { text-decoration:line-through }
     if (og) {
       ev.preventDefault(); ev.stopPropagation();
       choisirOnglet(og.getAttribute("data-onglet"), false);
-      return;
-    }
-    var vt = ev.target.closest && ev.target.closest("[data-voir-tache]");
-    if (vt) {
-      ev.preventDefault(); ev.stopPropagation();
-      voirTache(vt.getAttribute("data-voir-tache"));
       return;
     }
     var lc = ev.target.closest && ev.target.closest("[data-lecture]");

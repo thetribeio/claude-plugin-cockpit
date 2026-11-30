@@ -203,7 +203,7 @@ class Page(unittest.TestCase):
                 'note': '', 'detail': 'Six gestes…', 'copier': '/cockpit:mon-studio terminal'}
     VERIFIER = {'cle': 'a1b2c3d4e5f6', 'type': 'verifier', 'titre': 'Vérifier les conflits du Studio, une fois',
                 'detail': 'Environ 3 questions…', 'depuis': 1, 'session': 'local_' + '0' * 8 + '-0000-0000-0000-' + '0' * 12,
-                'copier': '/cockpit:conflits rattrapage'}
+                'copier': '/cockpit:conflits-rattrapage'}
 
     def run_page(self, **payload):
         payload.setdefault('lignes', [])
@@ -229,7 +229,7 @@ class Page(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn('La passe quotidienne des conflits en dépend.', html)
         self.assertEqual(html.count('Pas pour moi'), 3)
-        self.assertIn('data-copier="/cockpit:conflits rattrapage"', html)
+        self.assertIn('data-copier="/cockpit:conflits-rattrapage"', html)
         self.assertNotIn('Vérifier les conflits', out['tableau'])
 
     def test_no_step_left_no_block(self):

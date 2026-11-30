@@ -335,7 +335,7 @@ class MonStudio(Base):
         l = projets.ligne_verifier_conflits(self.d, projets.conflits_du_projet(self.d, metas), self.etat, 1000, metas)
         self.assertEqual(l['type'], 'verifier')
         self.assertEqual(l['session'], 'local_' + 'a' * 36)
-        self.assertEqual(l['copier'], '/cockpit:conflits rattrapage')
+        self.assertEqual(l['copier'], '/cockpit:conflits-rattrapage')
         self.assertEqual(registre.codes_pour_le_pm(l['titre'] + ' ' + l['detail']), [])
 
     def test_the_conflicts_session_when_it_exists(self):
@@ -412,8 +412,8 @@ class Copie(unittest.TestCase):
     def test_the_connector_accepts_only_this_text_to_paste(self):
         mcp = charger('mcp_reprise_t', SCRIPTS / 'mcp_mon_studio.py')
         motif = mcp.COPIE_MOTIF[1:-1]
-        self.assertTrue(re.fullmatch(motif, '/cockpit:conflits rattrapage'))
-        self.assertFalse(re.fullmatch(motif, '/cockpit:conflits rattrapage; rm -rf'))
+        self.assertTrue(re.fullmatch(motif, '/cockpit:conflits-rattrapage'))
+        self.assertFalse(re.fullmatch(motif, '/cockpit:conflits-rattrapage; rm -rf'))
         self.assertTrue(re.fullmatch(motif, 'Q12 go'))
 
     def test_install_copies_the_survey_and_it_runs_from_the_copy(self):

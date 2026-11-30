@@ -144,10 +144,12 @@ LETTRES = 'A-Za-z0-9À-ÖØ-öø-ÿŒœ'
 LIBELLE_MOTIF = "(?!Q\\d)[" + LETTRES + "](?:[" + LETTRES + "’'«»,.:()/+?!%€-]| (?! )){0,79}"
 # « Recommandé » (PM, 2026-11-10): the answer the question recommends in its own words, « Q44 recommandé : … ».
 RECOMMANDE_MOTIF = 'recommandé : ' + LIBELLE_MOTIF
-# « /cockpit:conflits rattrapage »: the first check of a Studio, pasted in its most recent session (PM, Q14, 2026-11-15);
-# « /cockpit:conflits préparer »: its preview prepared on demand, validated later (PM, Q18, 2026-11-15).
+# « /cockpit:conflits-rattrapage »: the first check of a Studio, pasted in its most recent session (PM, Q14, 2026-11-15);
+# « /cockpit:conflits-rattrapage préparer »: its preview prepared on demand, validated later (PM, Q18, 2026-11-15);
+# « /cockpit:conflits »: the open cases of the register, settled in the conflicts session (2026-11-27). The PM types
+# nothing after the command: the paid full survey has its own name (2026-11-27).
 COPIE_MOTIF = (r'^(?:Q\d{1,4}(?: (?:go|oui|pas encore|ok|[1-9]\d?|' + RECOMMANDE_MOTIF + '))?|' + LIBELLE_MOTIF
-               + r'|/cockpit:conflits (?:rattrapage|préparer)|/cockpit:mon-studio (?:point du matin|terminal))$')
+               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?)?|/cockpit:mon-studio (?:point du matin|terminal))$')
 
 OUTILS = [
     {'name': 'lignes',
@@ -162,8 +164,9 @@ OUTILS = [
                     "questions et actions, ses sujets (session pilier et sessions filles, état = dernier compte rendu de "
                     "fin de tour), ses attentes de tiers, son journal et les cas ouverts de son registre des conflits "
                     "(projet/conflits.md) avec la session « <Projet> · Conflits Studio ». Jamais deux projets mêlés. "
-                    "Lecture seule, sans LLM.",
-     'inputSchema': {'type': 'object', 'properties': {'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000}},
+                    "Lecture seule, sans LLM ; « conflits_vus » note seulement, dans Mon Studio, les cas montrés.",
+     'inputSchema': {'type': 'object', 'properties': {'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
+                                                      'conflits_vus': {'type': 'integer', 'minimum': 0}},
                      'required': ['dossier'], 'additionalProperties': False},
      'annotations': {'title': "Vue d'un projet", 'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'ouvrir',
@@ -801,6 +804,11 @@ def projet(arguments):
     dossier = str((arguments or {}).get('dossier') or '')
     if not dossier or len(dossier) > 1000:
         raise ValueError('dossier de projet invalide')
+    vus = (arguments or {}).get('conflits_vus')
+    if vus is not None:
+        # The « Conflits » tab was shown up to case `vus`: no longer new (2026-11-27). The connector writes only Mon
+        # Studio, never the Drive.
+        charger_projets().noter_vus_onglet(dossier, vus)
     return GARDE_PROJET.servir(dossier)
 
 

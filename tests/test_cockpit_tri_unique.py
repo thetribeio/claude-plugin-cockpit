@@ -241,7 +241,17 @@ class MorningLists(Base):
         self.assertLess(o(depuis=500), o(depuis=100))                          # the most recent first
         self.assertLess(o(echeance='2026-11-30', depuis=500), o(depuis=100, echeance='2026-12-30'))
         self.assertLess(o(echeance='2026-11-30', depuis=500)[0], o(type='entree', depuis=900)[0], 'an entry comes last')
-        self.assertEqual(o(echeance='pas une date')[0], 1)
+        self.assertEqual(o(echeance='pas une date')[0], self.p.parc.RANG_OUVERTE)
+
+    def test_a_question_keeps_the_rank_the_board_gave_it(self):
+        parc = self.p.parc
+        q = lambda rang, depuis: self.p.ordre_ligne({'type': 'question', 'depuis': depuis, 'rang_tableau': rang}, MONDAY)
+        attend = q([parc.RANG_ATTEND, 0, -50], 50)        # a session blocked for less than 24 h, older
+        ouverte = q([parc.RANG_OUVERTE, 0, -900], 900)    # an open line, more recent
+        self.assertLess(attend, ouverte, 'the board puts a blocked session first, the morning point too')
+        demande = self.p.ordre_ligne({'type': 'a_toi', 'depuis': 500}, MONDAY)
+        self.assertLess(ouverte, demande, 'among open lines, the most recent first, question or request')
+        self.assertLess(q([parc.RANG_A_CONFIRMER, 0, -999], 999), self.p.ordre_ligne({'type': 'entree', 'depuis': 1}, MONDAY))
 
     def test_the_lines_of_a_project(self):
         self.runs(self.alpha, (local(2026, 10, 30, 10), report('Ancienne demande')),

@@ -74,12 +74,12 @@ class Invariants(unittest.TestCase):
             def lire(dossier, fichier):
                 if fichier != 'cr.md':
                     raise ValueError('fichier introuvable dans le Studio')
-            bonnes = [{'tache': 'aaaaaaaaaaa1', 'lien': 'x.md'}, {'lien': 'https://mail.google.com/x'},
+            bonnes = [{'lien': 'https://mail.google.com/x'},
                       {'lien': 'cr.md', 'dossier': d}, {'lien': 'a.pdf', 'dossier': d}, {'lien': '', 'session': KIT}]
             self.assertEqual(c.entrees(bonnes, liste, lire), [])
             mauvaises = [{'projet': 'Alpha', 'titre': 'perdu', 'lien': 'absent.md', 'dossier': d},
                          {'projet': 'Alpha', 'titre': 'rien', 'lien': ''},
-                         {'projet': 'Alpha', 'titre': 'tâche fermée', 'tache': 'bbbbbbbbbbb2', 'lien': 'absent.pdf', 'dossier': d}]
+                         {'projet': 'Alpha', 'titre': 'pdf absent', 'lien': 'absent.pdf', 'dossier': d}]
             self.assertEqual([a[2][:10] for a in c.entrees(mauvaises, liste, lire)], ['« Lire » é', 'aucun bout', 'aucun bout'])
 
     def test_drafts(self):

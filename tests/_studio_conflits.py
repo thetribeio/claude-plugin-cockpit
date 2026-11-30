@@ -91,6 +91,20 @@ def make(folder):
     return s
 
 
+# The commands that write from a plan (conflits.py): a plan kept outside any Studio needs --studio (0.3.31).
+ECRIVENT_DU_PLAN = {'ecrire', 'repondre', 'formulaires', 'evidents', 'valider', 'juger', 'juger-lots', 'cloturer'}
+
+
+def avec_studio(args, studio):
+    """`args` for conflits.main, with --studio <studio> added to a writing command whose plan is kept outside the
+    Studio (the tests keep their plans in the temporary folder, next to the Studio)."""
+    args = [str(a) for a in args]
+    if args and args[0] in ECRIVENT_DU_PLAN and '--studio' not in args and len(args) > 1 \
+            and pathlib.Path(args[1]).parent.name != '.conflits':
+        args += ['--studio', str(studio)]
+    return args
+
+
 def snapshot(folder):
     """Every file's bytes, by relative path (hidden plan folder excluded)."""
     out = {}

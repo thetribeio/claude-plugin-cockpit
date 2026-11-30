@@ -8,7 +8,8 @@ for letter. Nothing here may write anything that format does not read back:
 
 - an id is never reused: new id = the largest C<n> found in the file (readable or not) + 1, C1 for an empty file;
 - a new case is only appended at the end of the file; an existing case is never rewritten nor moved, except its
-  `État` line;
+  `État` line and one exception (« Conflits à chaud », 0.3.32): its two optional lines `Epic` and `Attend` may be
+  inserted, replaced or removed (`rattacher_cas`), in place or right before `État`; nothing else of the case changes;
 - a case whose required field is missing or malformed is reported as unreadable, the others are still read;
 - dates are DD/MM/YYYY in the file; a reader converts to ISO itself when it needs to.
 
@@ -57,7 +58,14 @@ CHAMP = re.compile(r'^- \*\*(.+?)\*\* : ')
 # does not know them still reads the case. A case without « Niveau » is a real decision (never pre-answered without an
 # opinion); a « Raisons » line makes it one whatever « Niveau » says; « Recommandé » absent or unknown is « à confirmer
 # avec le client ».
-FACULTATIFS = ('Niveau', 'Recommandé', 'Pourquoi', 'Contexte', 'Raisons', 'Ajouté par', 'Réponse', 'Tranché dans')
+FACULTATIFS = ('Niveau', 'Recommandé', 'Pourquoi', 'Contexte', 'Raisons', 'Ajouté par', 'Epic', 'Attend', 'Réponse',
+               'Tranché dans')
+# « Epic » (« EP-nnn · Créer un site », or « transverse »: the subject the case belongs to, to be asked at the moment
+# that subject is worked) and « Attend » (« client »: the case waits for the client, not for the PM), 2026-11-29. Both
+# are absent until the case is attached; absent « Attend » means it waits for the PM.
+TRANSVERSE = 'transverse'
+ATTEND = ('client',)
+ID_EPIC = re.compile(r'^(EP-\d+)\b')
 # « Réponse » (the PM's own words, when richer than the choice) and « Tranché dans » (the Studio file where the PM
 # settled it): written by the reprise of decisions settled by hand before the tool (PM, Q12, 2026-11-15).
 NIVEAUX = {'évident': 'evident', 'evident': 'evident', 'arbitrage': 'arbitrage'}
@@ -277,7 +285,8 @@ def lire(texte):
 
 def lire_file(extra):
     """The queue fields of a case, normalized: {'niveau': 'evident'|'arbitrage', 'recommande': a choice or None,
-    'pourquoi', 'contexte', 'raisons': [...], 'ajoute_par'}. No « Niveau », or any reason: 'arbitrage'."""
+    'pourquoi', 'contexte', 'raisons': [...], 'ajoute_par', 'epic' (« EP-nnn », « transverse » or None), 'epic_texte'
+    (the line's value), 'attend' (« client » or None)}. No « Niveau », or any reason: 'arbitrage'."""
     extra = extra or {}
     raisons = [r for r in (x.strip() for x in re.split(r'\s*;\s*', extra.get('Raisons') or '')) if r]
     niveau = NIVEAUX.get((extra.get('Niveau') or '').strip().lower(), 'arbitrage')
@@ -287,7 +296,19 @@ def lire_file(extra):
     return {'niveau': niveau, 'recommande': recommande if recommande in CHOIX else None,
             'pourquoi': extra.get('Pourquoi') or '', 'contexte': extra.get('Contexte') or '', 'raisons': raisons,
             'ajoute_par': extra.get('Ajouté par') or '',
+            'epic': epic_de(extra.get('Epic')), 'epic_texte': (extra.get('Epic') or '').strip(),
+            'attend': 'client' if (extra.get('Attend') or '').strip().lower() == 'client' else None,
             **{k: extra[n] for k, n in (('reponse', 'Réponse'), ('tranche_dans', 'Tranché dans')) if extra.get(n)}}
+
+
+def epic_de(texte):
+    """The epic id of an `Epic` value: « EP-nnn » for « EP-nnn · Créer un site », « transverse » for « transverse »
+    (any case), None when the line is absent or says nothing readable."""
+    texte = (texte or '').strip()
+    m = ID_EPIC.match(texte)
+    if m:
+        return m.group(1)
+    return TRANSVERSE if texte.lower().startswith(TRANSVERSE) else None
 
 
 def lignes_file(file):
@@ -307,6 +328,10 @@ def lignes_file(file):
         sortie.append(f"- **Raisons** : {' ; '.join(_une_ligne(r) for r in file['raisons'])}")
     if _une_ligne(file.get('ajoute_par')):
         sortie.append(f"- **Ajouté par** : {_une_ligne(file['ajoute_par'])}")
+    if _une_ligne(file.get('epic_texte')):
+        sortie.append(f"- **Epic** : {_une_ligne(file['epic_texte'])}")
+    if file.get('attend') in ATTEND:
+        sortie.append(f"- **Attend** : {file['attend']}")
     for cle, nom in (('reponse', 'Réponse'), ('tranche_dans', 'Tranché dans')):
         if _une_ligne(file.get(cle)):
             sortie.append(f"- **{nom}** : {_une_ligne(file[cle])}")
@@ -327,10 +352,12 @@ def chemin_du_studio(studio):
 
 
 def ouverts(studio):
-    """The open cases of a Studio's register, and its unreadable ones."""
+    """The open cases of a Studio's register (a group of duplicates counts once: its main case), and its unreadable
+    ones."""
     r = lire_fichier(chemin_du_studio(studio))
-    return {'ouverts': [c for c in r['cas'] if c['etat'] == 'ouvert'], 'illisibles': r['illisibles'],
-            'dernier_passage': r['dernier_passage'], 'tous': r['cas']}
+    lies = rattaches(groupes(studio))
+    return {'ouverts': [c for c in r['cas'] if c['etat'] == 'ouvert' and c['id'] not in lies],
+            'illisibles': r['illisibles'], 'dernier_passage': r['dernier_passage'], 'tous': r['cas']}
 
 
 # ---------- writing
@@ -515,11 +542,15 @@ def _sans_date(texte):
     return t[:-len(SUFFIXE_FICHIER)].strip() if t.endswith(SUFFIXE_FICHIER) else t
 
 
-def ajouter(chemin, sujet, ancienne, nouvelle, communique, detecte=None, par_sources=False, file=None, etat='ouvert'):
+def ajouter(chemin, sujet, ancienne, nouvelle, communique, detecte=None, par_sources=False, file=None, etat='ouvert',
+            fusionner=False):
     """Appends a new case at the end of the register (created with its title when absent) and returns its id: open,
     or already settled when `etat` is a full « tranché le … par … : … » (the reprise of hand-made decisions).
     The same case already there (same values and sources): nothing written, its id returned. Raises ValueError when
-    the case would not read back as written (a value on several lines, a date out of format)."""
+    the case would not read back as written (a value on several lines, a date out of format).
+    `fusionner`: a case about the same fact as an existing one (`cas_equivalent`) is attached to it (written, counted
+    with it) or, when that one is settled and nothing is newer, not written at all: the id returned is the existing
+    case's."""
     lignes_cas = {}
 
     def suite(texte):
@@ -527,6 +558,13 @@ def ajouter(chemin, sujet, ancienne, nouvelle, communique, detecte=None, par_sou
         if deja:
             lignes_cas['id'] = deja['id']
             return None
+        if fusionner:
+            eq = cas_equivalent(lire(texte or '')['cas'], groupes_du_registre(chemin), sujet, ancienne, nouvelle)
+            if eq and eq[0] == 'ecarter':
+                lignes_cas['id'] = eq[1]['id']
+                return None
+            if eq:
+                lignes_cas['tete'] = eq[1]['id']
         cid = f"C{lire(texte or '')['max_id'] + 1}"
         lignes = bloc_du_cas(cid, sujet, ancienne, nouvelle, communique, detecte, etat=etat, file=file)
         relu = lire('\n'.join(lignes) + '\n')
@@ -543,6 +581,8 @@ def ajouter(chemin, sujet, ancienne, nouvelle, communique, detecte=None, par_sou
             debut += nl                  # a blank line before the new heading
         return debut + nl.join(lignes) + nl
     ajouter_fin(chemin, suite)
+    if lignes_cas.get('tete'):
+        grouper_cas(pathlib.Path(chemin).parent.parent, lignes_cas['id'], lignes_cas['tete'], 'rattachement automatique')
     return lignes_cas['id']
 
 
@@ -563,29 +603,128 @@ def changer_etat(chemin, cid, choix=None, par=None, jour=None):
     """Rewrites the `État` line of case `cid`, and only that line, in place and under the lock: « tranché le
     JJ/MM/AAAA par <par> : <choix> », or « ouvert » when `choix` is None (« rouvre C3 »). Returns the new line, or None
     when it was already that. KeyError when the case is absent, ValueError when it has no État line or the choice is
-    unknown, Illisible, Change."""
+    unknown, Illisible, Change.
+    A group's main case (`projet/.conflits/groupes.json`) carries its attached cases with it: when they were still
+    open they take the same answer; reopening the main case reopens those that had taken its answer, and only them."""
     nouvelle = '- **État** : ' + texte_etat(choix, par, jour)
     resultat = {}
+    rattaches = groupes_du_registre(chemin).get(cid, [])
+
+    def ligne_etat(lignes, ident):
+        bornes = _bornes(lignes, ident)
+        for i in range(*bornes) if bornes else ():
+            m = CHAMP.match(lignes[i].rstrip('\r\n'))
+            if m and m.group(1) == 'État':
+                return i
+        return None
 
     def changer(texte):
         if texte is None:
             raise KeyError(cid)
         lignes = texte.splitlines(keepends=True)
-        bornes = _bornes(lignes, cid)
-        if not bornes:
+        if not _bornes(lignes, cid):
             raise KeyError(cid)
-        for i in range(*bornes):
-            brute = lignes[i].rstrip('\r\n')
-            m = CHAMP.match(brute)
-            if m and m.group(1) == 'État':
-                if brute == nouvelle:
-                    return None
-                lignes[i] = nouvelle + lignes[i][len(brute):]
-                resultat['ligne'] = nouvelle
-                return ''.join(lignes)
-        raise ValueError(f'{cid} : pas de ligne État')
+        i = ligne_etat(lignes, cid)
+        if i is None:
+            raise ValueError(f'{cid} : pas de ligne État')
+        brute = lignes[i].rstrip('\r\n')
+        avant, change = brute, False
+        if brute != nouvelle:
+            lignes[i] = nouvelle + lignes[i][len(brute):]
+            resultat['ligne'] = nouvelle
+            change = True
+        suivant = '- **État** : ouvert' if choix is None else None
+        for autre in rattaches:
+            j = ligne_etat(lignes, autre)
+            if j is None:
+                continue
+            b = lignes[j].rstrip('\r\n')
+            # tranchant: only a still-open attached case follows; rouvrant: only one that had taken the main answer
+            if (choix is not None and b == '- **État** : ouvert') or (choix is None and b == avant and b != suivant):
+                lignes[j] = nouvelle + lignes[j][len(b):]
+                change = True
+        return ''.join(lignes) if change else None
     modifier(chemin, changer)
     return resultat.get('ligne')
+
+
+def rattacher_cas(chemin, changements):
+    """The one exception to « an existing case is never rewritten » besides `État`: the `Epic` and `Attend` lines of
+    existing cases, in one atomic write under the lock. `changements` = {case id: {'epic': 'EP-nnn · Créer un site' |
+    'transverse', 'attend': 'client' | None}}; a key left out is left as it is, `attend` None removes the line. A line
+    already there is replaced where it stands, else inserted right before `État`; nothing else of any case changes, and
+    the text is read back before it is written (a write that would change a case's reading is refused: ValueError).
+    Returns the ids of the cases whose text changed. KeyError for an absent case, Illisible, Change."""
+    modifies = []
+    for cid, c in changements.items():
+        if not CAS_ID.match(cid):
+            raise ValueError(f'identifiant de cas invalide : {cid!r}')
+        if c.get('epic') is not None and not epic_de(_une_ligne(c['epic'])):
+            raise ValueError(f"{cid} : epic illisible ({c['epic']!r})")
+        if c.get('attend') is not None and c['attend'] not in ATTEND:
+            raise ValueError(f"{cid} : « Attend » vaut {' ou '.join(ATTEND)}, pas {c['attend']!r}")
+
+    def changer(texte):
+        if texte is None:
+            raise KeyError(next(iter(changements), ''))
+        lignes = texte.splitlines(keepends=True)
+        for cid, c in changements.items():
+            bornes = _bornes(lignes, cid)
+            if not bornes:
+                raise KeyError(cid)
+            debut, fin = bornes
+            fin_etat = None
+            place = {}
+            for i in range(debut, fin):
+                m = CHAMP.match(lignes[i].rstrip('\r\n'))
+                if m and m.group(1) in ('Epic', 'Attend') and m.group(1) not in place:
+                    place[m.group(1)] = i
+                elif m and m.group(1) == 'État' and fin_etat is None:
+                    fin_etat = i
+            if fin_etat is None:
+                raise ValueError(f'{cid} : pas de ligne État')
+            nl = lignes[fin_etat][len(lignes[fin_etat].rstrip('\r\n')):] or '\n'
+            neuf = {}
+            if c.get('epic') is not None:
+                neuf['Epic'] = f"- **Epic** : {_une_ligne(c['epic'])}"
+            if 'attend' in c:
+                neuf['Attend'] = f"- **Attend** : {c['attend']}" if c['attend'] else None
+            avant_etat = []
+            for nom in ('Epic', 'Attend'):
+                if nom not in neuf:
+                    continue
+                if nom in place:
+                    lignes[place[nom]] = (neuf[nom] + nl) if neuf[nom] else None
+                elif neuf[nom]:
+                    avant_etat.append(neuf[nom] + nl)
+            if avant_etat:
+                lignes[fin_etat] = ''.join(avant_etat) + lignes[fin_etat]
+            lignes = [l for l in lignes if l is not None]
+        nouveau = ''.join(lignes)
+        avant, apres = lire(texte), lire(nouveau)
+        if len(avant['cas']) != len(apres['cas']) or len(avant['illisibles']) != len(apres['illisibles']):
+            raise ValueError('écriture refusée : elle changerait la lecture du registre')
+        for a, b in zip(avant['cas'], apres['cas']):
+            if {k: v for k, v in a.items() if k not in ('file', 'ligne')} != {k: v for k, v in b.items() if k not in ('file', 'ligne')}:
+                raise ValueError(f"écriture refusée : le cas {a['id']} changerait au-delà de ses lignes Epic et Attend")
+        for cid in changements:
+            modifies.append(cid)
+        return nouveau
+    avant_texte = {}
+
+    def suivre(texte):
+        avant_texte['t'] = texte
+        return changer(texte)
+    nouveau = modifier(chemin, suivre)
+    if nouveau is None or nouveau == avant_texte.get('t'):
+        return []
+    a, b = avant_texte['t'].splitlines(), nouveau.splitlines()
+    return [cid for cid in modifies if _bloc(a, cid) != _bloc(b, cid)]
+
+
+def _bloc(lignes, cid):
+    bornes = _bornes([l + '\n' for l in lignes], cid)
+    return lignes[bornes[0]:bornes[1]] if bornes else None
 
 
 def texte_etat(choix=None, par=None, jour=None):
@@ -671,6 +810,11 @@ def lire_reglages(studio):
             for k, d in SEUILS.items()}
 
 
+def lire_accord_mecaniques(studio):
+    """The PM's agreement for this Studio (`mecaniques_auto` in projet/.conflits/reglages.json): True, False, or None."""
+    return accord_mecaniques(_lire_json(pathlib.Path(studio) / DIR_CONFLITS / 'reglages.json'))
+
+
 def _jour(jjmmaaaa_texte):
     try:
         return dt.date.fromisoformat(iso(jjmmaaaa_texte))
@@ -740,33 +884,407 @@ def mettre_hors_journal(studio, ids, raison, par, jour=None):
 CAS_ID = re.compile(r'^C[1-9][0-9]*$')
 
 
-def etat_du_registre(texte, vu=0, reglages=None, aujourdhui=None):
-    """What Mon Studio shows of a register: {'ouverts', 'nouveaux' (open cases above `vu`), 'a_traiter' (open, by
-    level), 'jours' (days without a treatment, counted from the last answer or from the oldest open case if it came
-    after), 'relance' (True from `relance_cas` open cases, or `relance_jours` days without a treatment), 'raison' (in
-    words), 'seuils', 'illisibles'}."""
+# The mechanical cases (« Conflits à chaud », 2026-11-29): a case whose answer needs no judgment, recognised only by
+# what the relevé itself writes, never by free text. Three kinds:
+# - 'jumeau': an html page without the banner of its markdown twin (the relevé's genre « jumeau »: the old value starts
+#   with PAGE_SANS_BANDEAU, its source is an html page, the new value is the twin's banner line, from a non-html file);
+# - 'compteur': a count the relevé itself made (« …, compte du relevé dans <file> », the new value's source is that
+#   file), recommended « remplacer » and without any reason that makes it a real decision;
+# - 'doublon': the same four values (old and new, text and source) as a case registered earlier.
+# The answer to apply is `choix`: « remplacer » for the first two (the banner is the twin's, the count is the relevé's),
+# « simple discussion » for a duplicate (nothing to change in the documents: the first case carries the decision).
+PAGE_SANS_BANDEAU = 'page sans bandeau, présentée comme à jour'
+COMPTE_DU_RELEVE = re.compile(r', compte du relevé dans (.+)$')
+MECANIQUES = ('jumeau', 'compteur', 'doublon')
+
+
+def _html(chemin):
+    return str(chemin or '').lower().endswith(('.html', '.htm'))
+
+
+def _valeurs(c):
+    return tuple((c[k]['texte'], c[k]['source']) for k in ('ancienne', 'nouvelle'))
+
+
+def est_page_jumelle(a, n):
+    """True when the old value `a` and the new value `n` (dicts texte/source) are those of the relevé's « page html sans
+    le bandeau de son document jumeau »: the page is the old value's source, the twin's banner the new value."""
+    return a['texte'].startswith(PAGE_SANS_BANDEAU) and _html(a['source']) and not _html(n['source']) \
+        and n['texte'].lstrip().startswith(('>', '⚠'))
+
+
+def mecanique(c, cas=()):
+    """None, or {'genre': 'jumeau' | 'compteur' | 'doublon', 'choix': the answer to apply, 'de': the case a duplicate
+    repeats} when the open case `c` is mechanical. `cas`: the register's cases (a duplicate is found among the ones
+    registered before it). A case that waits for the client is never mechanical."""
+    f = c.get('file') or {}
+    if c.get('etat') != 'ouvert' or f.get('attend'):
+        return None
+    a, n = c['ancienne'], c['nouvelle']
+    if est_page_jumelle(a, n):
+        return {'genre': 'jumeau', 'choix': 'remplacer', 'de': None}
+    m = COMPTE_DU_RELEVE.search(n['texte'])
+    if m and m.group(1).strip() == n['source'] and f.get('recommande') == 'remplacer' and not f.get('raisons') \
+            and f.get('niveau') == 'evident':
+        return {'genre': 'compteur', 'choix': 'remplacer', 'de': None}
+    voisins = [o for o in cas if o['n'] < c['n'] and _valeurs(o) == _valeurs(c)]
+    if voisins:
+        return {'genre': 'doublon', 'choix': 'simple discussion', 'de': voisins[0]['id']}
+    return None
+
+
+def texte_orpheline(o):
+    """The line of the day's orphan case (conflits.orpheline_du_jour), as the PM reads it: its title, the two dated
+    values, the recommendation, and how to answer by voice."""
+    reco = o.get('recommande') or ''
+    return (f"« {o['titre']} » : avant, {o['ancienne']} ; maintenant, {o['nouvelle']}. "
+            + (f"Recommandé : {reco}." if reco else "Pas de recommandation : à toi de proposer.")
+            + f" Réponds à la voix, par exemple « {o['titre']}, {reco or 'remplacer'} » : une session du Studio écrit la réponse.")
+
+
+def accord_mecaniques(reglages):
+    """True, False or None (not asked yet) : the PM's agreement to apply the mechanical cases alone."""
+    v = (reglages or {}).get('mecaniques_auto')
+    return v if isinstance(v, bool) else None
+
+
+def repartir(cas, auto=None, groupes=None):
+    """The open cases in three lists: ('pm' the PM's own, 'client' waiting for the client, 'mecaniques' applied by
+    themselves). Mechanical cases leave the PM's list unless the PM said he wants to see them (`auto` False).
+    `groupes`: the register's groups (see `groupes`): a case attached to a main case is not counted, a group counts once."""
+    lies = rattaches(groupes)
+    ouverts = [c for c in cas if c['etat'] == 'ouvert' and c['id'] not in lies]
+    client = [c for c in ouverts if c['file']['attend']]
+    reste = [c for c in ouverts if not c['file']['attend']]
+    meca = [c for c in reste if auto is not False and mecanique(c, cas)]
+    ids = {c['id'] for c in meca}
+    return {'pm': [c for c in reste if c['id'] not in ids], 'client': client, 'mecaniques': meca}
+
+
+def compter(cas, auto=None, groupes=None):
+    """The one count of open conflicts, shared by every view (Mon Studio, the morning point, `conflits.py compte`):
+    {'ouverts' (all the open cases), 'pm' (those waiting for the PM himself: without « Attend : client », not
+    mechanical), 'client' (those waiting for the client), 'mecaniques' (those that need no judgment: applied by
+    themselves once the PM agreed, `auto` True, or waiting for his agreement, `auto` None; with `auto` False he sees
+    them with the others, 0 here), 'accord' (`auto`), 'evident' and 'arbitrage' (the PM's, by level)}. What the PM is
+    told is 'pm'. `groupes`: a group of duplicates counts once."""
+    r = repartir(cas, auto, groupes)
+    return {'ouverts': len(r['pm']) + len(r['client']) + len(r['mecaniques']), 'pm': len(r['pm']),
+            'client': len(r['client']), 'mecaniques': len(r['mecaniques']), 'accord': auto,
+            'evident': sum(1 for c in r['pm'] if c['file']['niveau'] == 'evident'),
+            'arbitrage': sum(1 for c in r['pm'] if c['file']['niveau'] == 'arbitrage')}
+
+
+def pluriel(n, un, plusieurs):
+    return f"{n} {un if n < 2 else plusieurs}"
+
+
+def phrase_compte(c):
+    """The count in words, from `compter` (or etat_du_registre, which carries the same keys): « 22 conflits attendent
+    ta décision (8 évidents, 14 à trancher un par un), 36 attendent le client, 3 s'appliquent seuls », « Aucun conflit
+    n'attend ta décision » when the PM has none. The mechanical cases: « M s'appliquent seuls » once the PM agreed,
+    « M mécaniques attendent ton accord » before."""
+    n = c.get('a_traiter') or c            # etat_du_registre nests the levels in 'a_traiter', compter does not
+    if not c['pm']:
+        phrase = "Aucun conflit n'attend ta décision"
+    else:
+        phrase = (f"{c['pm']} conflit{'s attendent' if c['pm'] > 1 else ' attend'} ta décision "
+                  f"({pluriel(n['evident'], 'évident', 'évidents')}, {n['arbitrage']} à trancher un par un)")
+    if c['client']:
+        phrase += f", {c['client']} attend{'ent' if c['client'] > 1 else ''} le client"
+    m = c.get('mecaniques') or 0
+    if m:
+        if c.get('accord'):
+            phrase += f", {m} s'applique{'nt' if m > 1 else ''} seul{'s' if m > 1 else ''}"
+        else:
+            phrase += f", {m} mécanique{'s attendent' if m > 1 else ' attend'} ton accord"
+    return phrase
+
+
+def etat_du_registre(texte, vu=0, reglages=None, aujourdhui=None, groupes=None):
+    """What Mon Studio shows of a register: {'ouverts' (all the open cases), 'pm', 'client', 'mecaniques' and 'accord'
+    (see `compter`), 'nouveaux' (the PM's open cases above `vu`), 'a_traiter' (the PM's, by level), 'jours' (days without
+    a treatment, counted from the last answer or from the oldest open case if it came after), 'relance' (True from
+    `relance_cas` cases waiting for the PM, or `relance_jours` days without a treatment), 'raison' (in words), 'seuils',
+    'illisibles'}. A case that waits for the client is not the PM's to settle: it does not ring the reminder. `reglages`
+    may carry `mecaniques_auto` (the PM's agreement). `groupes`: the register's groups: an attached case is not counted."""
     r = lire(texte or '')
-    seuils = dict(SEUILS, **(reglages or {}))
+    reglages = dict(reglages or {})
+    auto = accord_mecaniques(reglages)
+    seuils = dict(SEUILS, **{k: v for k, v in reglages.items() if k in SEUILS})
     aujourdhui = aujourdhui or dt.date.today()
-    ouverts = [c for c in r['cas'] if c['etat'] == 'ouvert']
+    pm = repartir(r['cas'], auto, groupes)['pm']
+    n = compter(r['cas'], auto, groupes)
     tranches = [d for d in (_jour(c['tranche']['date']) for c in r['cas'] if c['tranche']) if d]
-    detectes = [d for d in (_jour(c['detecte']) for c in ouverts) if d]
+    detectes = [d for d in (_jour(c['detecte']) for c in pm) if d]
     jours = 0
-    if ouverts and (tranches or detectes):
+    if pm and (tranches or detectes):
         depuis = max(([max(tranches)] if tranches else []) + ([min(detectes)] if detectes else []))
         jours = max(0, (aujourdhui - depuis).days)
-    n = len(ouverts)
     raisons = []
-    if n and n >= seuils['relance_cas']:
-        raisons.append(f"{n} conflit{'s' if n > 1 else ''} à traiter")
-    if n and jours >= seuils['relance_jours']:
+    if n['pm'] and n['pm'] >= seuils['relance_cas']:
+        raisons.append(f"{n['pm']} conflit{'s' if n['pm'] > 1 else ''} à traiter")
+    if n['pm'] and jours >= seuils['relance_jours']:
         raisons.append(f"rien de traité depuis {jours} jours")
-    return {'ouverts': n, 'nouveaux': sum(1 for c in ouverts if c['n'] > (vu or 0)),
-            'a_traiter': {'evident': sum(1 for c in ouverts if c['file']['niveau'] == 'evident'),
-                          'arbitrage': sum(1 for c in ouverts if c['file']['niveau'] == 'arbitrage')},
+    return {'ouverts': n['ouverts'], 'pm': n['pm'], 'client': n['client'], 'mecaniques': n['mecaniques'], 'accord': auto,
+            'nouveaux': sum(1 for c in pm if c['n'] > (vu or 0)),
+            'a_traiter': {'evident': n['evident'], 'arbitrage': n['arbitrage']},
             'jours': jours, 'relance': bool(raisons), 'raison': ', '.join(raisons), 'seuils': seuils,
             'illisibles': len(r['illisibles']), 'max_id': r['max_id'], 'dernier_passage': r['dernier_passage'],
             'tranches': sum(1 for c in r['cas'] if c['tranche'])}
+
+
+# ---------- the same fact registered twice (PM, 2026-11-29)
+#
+# The register's identity of a case is where its two values come from (sources and dates), never the fact they speak
+# of. Two documents saying the same thing in two ways, or one fact met from two other documents the next week, gave
+# two cases, and the PM was asked the same question several times (a real Studio: « capteur en défaut » in five
+# cases, one question about the light mode already settled on 11/11 asked again). Two gestures, without any model:
+# - a new case about the same fact as an existing one is attached to it (or left out when that one is settled and
+#   nothing newer than its decision backs the new one);
+# - `regrouper` gathers the duplicates already there: a main case, the others attached. One answer settles the group
+#   (`changer_etat` carries it), the count shows a group once. Nothing is deleted nor rewritten in the register: the
+#   groups live next to it, in `projet/.conflits/groupes.json` {"groupes": {"C27": ["C48", "C66"]}, "le", "par"}.
+
+def chemin_groupes(studio):
+    return pathlib.Path(studio) / DIR_CONFLITS / 'groupes.json'
+
+
+def _nettoyer_groupes(x):
+    """{main id: [attached ids]} from what the file says: well-formed ids only, nobody attached twice or to itself,
+    no chain (an attached case is never a main case)."""
+    brut = x.get('groupes') if isinstance(x, dict) else None
+    if not isinstance(brut, dict):
+        return {}
+    sortie = {}
+    for tete, ids in brut.items():
+        if isinstance(tete, str) and CAS_ID.match(tete) and isinstance(ids, list):
+            sortie[tete] = [i for i in ids if isinstance(i, str) and CAS_ID.match(i) and i != tete]
+    for tete in list(sortie):
+        if any(tete in v for k, v in sortie.items() if k != tete):
+            sortie.pop(tete)                  # attached elsewhere: its own list is ignored
+    vus = set()
+    for tete, ids in sortie.items():
+        sortie[tete] = [i for i in dict.fromkeys(ids) if i not in sortie and i not in vus]
+        vus.update(sortie[tete])
+    return {k: v for k, v in sortie.items() if v}
+
+
+def groupes(studio, garde=None):
+    """{main case id: [attached ids]}; {} when none or unreadable. `garde`: the copy kept in Mon Studio's snapshot, read
+    when the Studio's own file cannot be (the Drive refused)."""
+    try:
+        x = __import__('json').loads(chemin_groupes(studio).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        x = {}
+    except (OSError, ValueError, UnicodeDecodeError):
+        x = garde
+    return _nettoyer_groupes(x)
+
+
+def groupes_du_registre(chemin):
+    """The groups of the register file `chemin` (<Studio>/projet/conflits.md)."""
+    return groupes(pathlib.Path(chemin).parent.parent)
+
+
+def rattaches(g):
+    """The ids attached to a main case, in a `groupes` dict (None: none)."""
+    return {i for ids in (g or {}).values() for i in ids}
+
+
+def principal_de(g, cid):
+    """The main case of `cid` (itself when it is not attached)."""
+    return next((t for t, ids in (g or {}).items() if cid in ids), cid)
+
+
+MOTS_VIDES = frozenset("""
+    les des une aux ces ses nos vos par pour sur dans avec sans sous vers chez entre contre face apres avant depuis
+    que qui quoi dont est sont etre ont avoir pas plus moins non oui aussi encore toujours deja tout tous toute
+    mais donc car comme ainsi alors cet cette leur elle elles ils lui eux nous vous mon ton son
+    deux trois quatre premier premiere seulement seule seul meme autre autres ceux celui celle""".split())
+
+_CODE_STUDIO = re.compile(r'(?<![\w-])([A-Z]{2,6}-\d{1,4})(?![\w-])')
+
+
+def mots_du_sujet(sujet):
+    """The significant words of a case's title: lower case, no accent, no plural, no filler. « Capteur en défaut :
+    alertes » -> {capteur, defaut, alerte}."""
+    import unicodedata
+    t = ''.join(c for c in unicodedata.normalize('NFKD', str(sujet or '')) if not unicodedata.combining(c)).casefold()
+    sortie = set()
+    for w in re.findall(r'[a-z0-9]+', t):
+        if len(w) < 3 or w in MOTS_VIDES or w.isdigit():
+            continue
+        sortie.add(w[:-1] if len(w) > 4 and w[-1] in 'sx' else w)
+    return sortie
+
+
+def codes_du_cas(c):
+    """The Studio codes (PRJ-122, PRJ-93…) in the two values of a case."""
+    return set(_CODE_STUDIO.findall(' '.join(str(c[k]['texte']) for k in ('ancienne', 'nouvelle'))))
+
+
+def _empreinte_fait(c):
+    return {'mots': mots_du_sujet(c['sujet']), 'codes': codes_du_cas(c)}
+
+
+def meme_fait(a, b):
+    """Why two cases (as `_empreinte_fait` gives them) speak of the same fact, in words, or None. Two rules, strict: a
+    wrong link would silence a question that deserves its own answer (tried on 2026-11-29 and dropped: « words that no
+    other title carries », which joined « story map » and « question ouverte » of unrelated cases).
+    - titles with at least two words in common, half of all their words at least;
+    - the same Studio references: exactly the same set and one word of title in common, or at least half of all they
+      cite and two words in common."""
+    communs = a['mots'] & b['mots']
+    if len(communs) >= 2 and len(communs) / len(a['mots'] | b['mots']) >= 0.5:
+        return 'titres voisins'
+    if communs and a['codes'] and b['codes']:
+        part = len(a['codes'] & b['codes']) / len(a['codes'] | b['codes'])
+        if part == 1 or (part >= 0.5 and len(communs) >= 2):
+            return 'mêmes références du Studio'
+    return None
+
+
+def _avant_decision(c, ref):
+    """True when no value of `c` is dated after the day `ref` was settled: nothing newer than the decision."""
+    jour = _jour(ref['tranche']['date'])
+    dates = [_jour(c[k]['date']) for k in ('ancienne', 'nouvelle')]
+    return bool(jour) and all(d and d <= jour for d in dates)
+
+
+def cas_equivalent(cas, g, sujet, ancienne, nouvelle):
+    """For a case about to be registered: ('rattacher', main case, rule) when it speaks of the same fact as an open
+    case, ('ecarter', settled case, rule) when it speaks of a settled one and nothing in it is newer than that
+    decision, else None. `cas`: the register's cases, `g`: its groups."""
+    nouveau = _empreinte_fait({'sujet': sujet, 'ancienne': ancienne, 'nouvelle': nouvelle})
+    par_id = {c['id']: c for c in cas}
+    emp = {c['id']: _empreinte_fait(c) for c in cas}
+    candidats = []
+    for c in sorted(cas, key=lambda x: x['n']):
+        regle = meme_fait(nouveau, emp[c['id']])
+        if regle:
+            candidats.append((par_id.get(principal_de(g, c['id']), c), regle))
+    for tete, regle in candidats:
+        if tete['etat'] == 'ouvert':
+            return 'rattacher', tete, regle
+    for tete, regle in candidats:
+        if tete['etat'] != 'ouvert' and _avant_decision({'ancienne': ancienne, 'nouvelle': nouvelle}, tete):
+            return 'ecarter', tete, regle
+    return None
+
+
+def proposer_groupes(texte, g=None):
+    """What `regrouper` would do on the register `texte`, without writing: {'groupes': [{'principal', 'rattaches',
+    'regles', 'ferme' (the main case is settled: the attached ones close with it)}], 'a_part': [{'id', 'raison'}]
+    (open cases that look like a settled one but carry something newer: they stay apart), 'avant', 'apres' (open cases
+    counted before and after), 'nouveau' (the groups as they would be written)}. Idempotent: what is already grouped
+    is kept, a new duplicate joins its group."""
+    r = lire(texte or '')
+    cas = {c['id']: c for c in r['cas']}
+    g = {t: [i for i in ids if i in cas] for t, ids in _nettoyer_groupes({'groupes': g}).items() if t in cas}
+    lies = rattaches(g)
+    tetes = [c for c in r['cas'] if c['id'] not in lies]
+    emp = {c['id']: _empreinte_fait(c) for c in tetes}
+    parent = {c['id']: c['id'] for c in tetes}
+
+    def racine(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    regles = {}
+    for i, a in enumerate(tetes):
+        for b in tetes[i + 1:]:
+            regle = meme_fait(emp[a['id']], emp[b['id']])
+            if regle:
+                parent[racine(b['id'])] = racine(a['id'])
+                regles[frozenset((a['id'], b['id']))] = regle
+    composantes = {}
+    for c in tetes:
+        composantes.setdefault(racine(c['id']), []).append(c)
+    propositions, a_part = [], []
+    for membres in composantes.values():
+        if len(membres) < 2:
+            continue
+        membres.sort(key=lambda c: c['n'])
+        decides = [c for c in membres if c['etat'] != 'ouvert']
+        if decides:
+            ref = max(decides, key=lambda c: (_jour(c['tranche']['date']) or dt.date.min, -c['n']))
+            suivent = [c for c in membres if c['etat'] == 'ouvert' and _avant_decision(c, ref)]
+            a_part += [{'id': c['id'], 'raison': f"{ref['id']} est tranché le {ref['tranche']['date']}, ce cas porte "
+                                                 "une date plus récente"}
+                       for c in membres if c['etat'] == 'ouvert' and c not in suivent]
+            tete, ferme = ref, True
+        else:
+            tete, ferme = membres[0], False
+            suivent = membres[1:]
+        if not suivent:
+            continue
+        ids = {c['id'] for c in membres}
+        propositions.append({'principal': tete['id'], 'ferme': ferme, 'rattaches': [c['id'] for c in suivent],
+                             'regles': sorted({v for k, v in regles.items() if k <= ids})})
+    nouveau = {t: list(ids) for t, ids in g.items()}
+    for p in propositions:
+        nouveau.setdefault(p['principal'], [])
+        for i in p['rattaches']:
+            nouveau[p['principal']] += [i] + nouveau.pop(i, [])
+    fermes = {i for p in propositions if p['ferme'] for i in p['rattaches']}
+
+    def compte(gg, sauf=()):
+        lies_gg = rattaches(gg)
+        return sum(1 for c in r['cas'] if c['etat'] == 'ouvert' and c['id'] not in lies_gg and c['id'] not in sauf)
+    return {'groupes': propositions, 'a_part': a_part, 'avant': compte(g), 'apres': compte(nouveau, fermes),
+            'nouveau': {t: list(dict.fromkeys(ids)) for t, ids in nouveau.items()}}
+
+
+def ecrire_groupes(studio, g, par, jour=None):
+    """Writes `projet/.conflits/groupes.json` (atomically, next to the register; never the register itself)."""
+    import json
+    chemin = chemin_groupes(studio)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = chemin.with_name('.' + chemin.name + '.tmp')
+    tmp.write_text(json.dumps({'groupes': dict(sorted(g.items(), key=lambda kv: int(kv[0][1:]))),
+                               'le': iso(jjmmaaaa(jour)) if jour else dt.date.today().isoformat(), 'par': par},
+                              ensure_ascii=False, indent=1), encoding='utf-8')
+    os.replace(tmp, chemin)
+
+
+def regrouper(studio, par, appliquer=False, jour=None):
+    """The one gesture over a register's duplicates. Without `appliquer`: the proposal (`proposer_groupes`). With: the
+    groups written, then the attached cases of a settled group take its État line (the only line of the register
+    that changes); nothing is deleted. Returns the proposal."""
+    chemin = chemin_du_studio(studio)
+    texte = _texte(chemin) or ''
+    proposition = proposer_groupes(texte, groupes(studio))
+    if not appliquer or not proposition['groupes']:
+        return proposition
+    ecrire_groupes(studio, proposition['nouveau'], par, jour)
+    cas = {c['id']: c for c in lire(texte)['cas']}
+    for p in proposition['groupes']:
+        if p['ferme']:
+            t = cas[p['principal']]['tranche']
+            for i in p['rattaches']:
+                changer_etat(chemin, i, t['choix'], t['par'], t['date'])
+    return proposition
+
+
+def detacher(studio, cid, par, jour=None):
+    """Takes `cid` out of its group (a wrong link): it counts again on its own. The answer it took with the group stays
+    until the PM reopens it. True when it was attached."""
+    g = groupes(studio)
+    tete = principal_de(g, cid)
+    if tete == cid:
+        return False
+    g[tete] = [i for i in g[tete] if i != cid]
+    ecrire_groupes(studio, {t: ids for t, ids in g.items() if ids}, par, jour)
+    return True
+
+
+def grouper_cas(studio, cid, tete, par, jour=None):
+    """Attaches case `cid` to the main case `tete` (written in groupes.json)."""
+    g = groupes(studio)
+    g.setdefault(tete, []).append(cid)
+    ecrire_groupes(studio, g, par, jour)
 
 
 # ---------- the copy Mon Studio's tab reads (2026-11-18)
@@ -819,6 +1337,7 @@ def copier_dans_mon_studio(studio, maintenant=None):
     copie = {'conflits': texte, 'conflits_vu': _lire_json(pathlib.Path(studio) / DIR_CONFLITS / 'vu.json'),
              'conflits_reglages': _lire_json(pathlib.Path(studio) / DIR_CONFLITS / 'reglages.json'),
              'conflits_hors_journal': _lire_json(chemin_hors_journal(studio)),
+             'conflits_groupes': _lire_json(chemin_groupes(studio)),
              'conflits_copie': time.time() if maintenant is None else maintenant}
     for cle in cles:
         entree = tout['dossiers'].get(cle)

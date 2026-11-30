@@ -66,7 +66,7 @@ class Suit(unittest.TestCase):
     def cli(self, *args):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = conflits.main([str(a) for a in args])
+            code = conflits.main(F.avec_studio(args, self.studio))
         return code, out.getvalue()
 
     def onglet(self, metas=()):

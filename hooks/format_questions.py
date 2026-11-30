@@ -193,6 +193,10 @@ def main():
     entree = json.loads(sys.stdin.read() or '{}')
     if not isinstance(entree, dict):
         return 0
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import perimetre
+    if not perimetre.session_de_studio(entree.get('cwd')):
+        return 0   # the PM's rules and their checks stay in Studio sessions (PM, 2026-11-26)
     transcript = entree.get('transcript_path')
     if not transcript or not reponse_directe.PARC.exists():
         return 0

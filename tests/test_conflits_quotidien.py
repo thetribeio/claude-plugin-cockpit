@@ -186,20 +186,25 @@ class ChaqueMatin(Base):
     def test_a_studio_under_automatic_ingestion_gets_its_pass(self):
         etat = {'nouvelles': [{'ts': dt.datetime.fromtimestamp(LUNDI - 3600).isoformat(), 'texte': ''}]}
         (self.studio / 'projet' / '.ingestion-auto-state.json').write_text(json.dumps(etat), encoding='utf-8')
-        passes = self.m.passes_du_jour(self.studios, LUNDI)
-        self.assertEqual(len(passes), 1)
-        self.assertEqual(self.note()['studios'][str(self.studio)]['etat'], 'ouverte')
+        lances = []
+        self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI, lances.append), [])
+        self.assertEqual(lances, [[str(self.studio)]])
 
     def test_once_a_day_then_again_the_next_morning(self):
-        self.assertEqual(len(self.m.passes_du_jour(self.studios, LUNDI)), 1)
-        self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI + 600), [])
+        lances = []
+        self.m.passes_du_jour(self.studios, LUNDI, lances.append)
+        self.m.passes_du_jour(self.studios, LUNDI + 600, lances.append)
+        self.assertEqual(len(lances), 1)
         self.assertEqual(self.note()['jour'], '2026-11-16')
-        self.assertEqual(len(self.m.passes_du_jour(self.studios, LUNDI + 86400)), 1)   # not judged yet: offered again
+        self.m.passes_du_jour(self.studios, LUNDI + 86400, lances.append)
+        self.assertEqual(len(lances), 2)
         self.assertEqual(self.note()['jour'], '2026-11-17')
 
     def test_never_for_a_studio_the_person_does_not_lead(self):
+        lances = []
         membre = [dict(self.studios[0], role='membre')]
-        self.assertEqual(self.m.passes_du_jour(membre, LUNDI), [])
+        self.assertEqual(self.m.passes_du_jour(membre, LUNDI, lances.append), [])
+        self.assertEqual(lances, [])
 
     def test_the_instructions_speak_of_every_morning(self):
         consigne = (ROOT / 'skills' / 'mon-studio' / 'assets' / 'consigne-point-du-matin.md').read_text(encoding='utf-8')

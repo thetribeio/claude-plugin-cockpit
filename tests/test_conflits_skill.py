@@ -32,8 +32,23 @@ REGLE = [
 
 
 class Skill(unittest.TestCase):
-    def test_typed_by_the_pm_only(self):
-        self.assertIn('\ndisable-model-invocation: true\n', SKILL.split('---')[1] + '\n')
+    def test_the_paid_survey_is_typed_by_the_pm_only(self):
+        # 2026-11-27: /cockpit:conflits treats the open cases, free, and another session may run it; the paid full
+        # survey is its own command, locked, and the PM types nothing after either.
+        self.assertNotIn('disable-model-invocation', SKILL.split('---')[1])
+        rattrapage = (ROOT / 'skills' / 'conflits-rattrapage' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('\ndisable-model-invocation: true\n', rattrapage.split('---')[1] + '\n')
+        self.assertIn('payant', rattrapage.split('---')[1])
+        self.assertIn('skills/conflits/SKILL.md', rattrapage)
+        for partie in ('Où ça tourne', '1 et 4 · Rattrapage et relecture', "Préparer l'aperçu, à la demande"):
+            self.assertIn(partie, rattrapage)
+            self.assertIn('## ' + partie, SKILL)
+        self.assertIn('/cockpit:conflits` ne lance jamais de relevé', SKILL)
+
+    def test_a_count_of_conflicts_is_read_from_the_register(self):
+        self.assertIn('conflits.py compte', SKILL.split('---')[1])
+        self.assertIn('`conflits.py compte <studio>`', SKILL)
+        self.assertIn('jamais recopié', SKILL)
 
     def test_the_shared_reading_rule_is_copied_as_it_is(self):
         texte = SKILL.split('## Règle de lecture commune', 1)[1]

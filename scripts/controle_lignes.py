@@ -14,7 +14,7 @@ projets.py, then checks:
 - project views: every Studio of projets.json that has live sessions has a non-empty view (accented folders too);
 - « En un clic »: only what one click settles (a clic line carries its closed answer);
 - duplicates: no request twice on the board, nor on a project's page;
-- « Pour info : ce qui est entré au Studio »: each entry has a button that leads somewhere (its task, an https link, a
+- « Pour info : ce qui est entré au Studio »: each entry has a button that leads somewhere (an https link, a
   readable file of the Studio, a document, or the Studio's session);
 - drafts not sent (Today tab): each has a link that opens it in its own tool (Gmail, Slack), its « Ouvrir la session »
   opens a live session, and it is on no line of the board nor of a project's list;
@@ -191,13 +191,12 @@ def doublons(lignes, demandes, vues):
 
 
 def entrees(entre_studio, liste, lire_fichier):
-    """Each entry has a button that leads somewhere: its open task, an https link, a readable text file of the Studio,
+    """Each entry has a button that leads somewhere: an https link, a readable text file of the Studio,
     another document of the Studio, or the Studio's session."""
-    ouvertes = {l['cle'] for p in (liste or {}).get('projets') or [] for l in p.get('lignes') or [] if l.get('type') == 'a_toi'}
     sortie = []
     for x in entre_studio or []:
         lien = x.get('lien') or ''
-        if x.get('tache') in ouvertes or lien.startswith('https://'):
+        if lien.startswith('https://'):
             continue
         if lien and TEXTE.search(lien):
             try:

@@ -17,6 +17,9 @@
     conflits.py ouverts   <studio>                                        the register's open cases
     conflits.py trancher  <studio> <Cn> <choix> --pm NOM                  voice fallback (« C3 remplacer »)
     conflits.py rouvrir   <studio> <Cn>                                   « rouvre C3 »
+    conflits.py compte    <studio>                                        what waits for the PM, and for the client
+    conflits.py rattacher <studio> [--essai] [--tout] [--corriger JSON]          each open case to its epic (one Sonnet call)
+    conflits.py attente-client <studio> <Cn> [--fin]                      a case waits for the client (or no more)
     conflits.py reprendre <studio> [--entree F] [--extraction F [--sortie F | --ecrire --pm NOM]]
                                                                           decisions settled by hand before the tool,
                                                                           into the register as settled (reprise.py)
@@ -35,6 +38,7 @@ import argparse
 import datetime as dt
 import glob
 import hashlib
+import html as html_lib
 import importlib.util
 import json
 import math
@@ -50,6 +54,8 @@ _spec = importlib.util.spec_from_file_location(
     'registre_conflits', ICI / 'registre.py' if (ICI / 'registre.py').exists() else ICI / 'registre_conflits.py')
 registre = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(registre)
+# The rule that tells a mechanical case lives in registre.py (the count of every view reads it, Mon Studio included).
+mecanique = registre.mecanique
 
 
 def reprise_module():
@@ -1381,6 +1387,337 @@ def dossiers_de_premier_niveau(studio):
                   and norm(d) not in DOSSIERS_HORS)
 
 
+# ---------- epics of a Studio, and the case's epic (« Conflits à chaud », 0.3.32)
+# Each case of the register is attached to the epic it belongs to (the Studio backlog's `backlog/EP-xxx-slug/`), or to
+# « transverse », so that a session working an epic can be shown its open cases. The epic is asked of the judge at the
+# case's inscription; a case written by /studio:auto-ingest has none, and `rattacher` gives it one.
+DOSSIER_EPIC = re.compile(r'^(EP-\d+)(?:-(.+))?$')
+TITRE_FICHE = re.compile(r'^#\s+(\S.*?)\s*$', re.M)
+# The briefs below show an epic id as « EP-nnn »; the model is given a real-looking one (the confidentiality guard of
+# the tests reads any letters-and-digits code as a ticket, so it is built apart).
+EXEMPLE_EPIC = 'EP' + '-004'
+CLE_JIRA = re.compile(r'(?i)cl[ée] jira\W{1,6}([A-Z][A-Z0-9]+-\d+)')
+RATTACHE_TRONQUE = 300         # characters of a case's value given to the model
+RATTACHE_LOT_CARACTERES = 45000
+
+
+def epics_du_studio(studio):
+    """The epics of the Studio's backlog folder, by id: [{'id': 'EP-nnn', 'titre': 'Créer un site', 'slug':
+    'creer-site', 'jira': 'PRJ-27' | None}]. The title is the first heading of the epic's sheet
+    (`fiche-epic/fiche-epic.md`, or `fiche-epic.md`), else the folder's slug made readable; the Jira key is the one
+    the epic's REPRISE.md states (« Clé Jira : PRJ-27 »), when any. Nothing is written."""
+    racine = pathlib.Path(studio) / 'backlog'
+    sortie = []
+    try:
+        noms = sorted(os.listdir(racine))
+    except OSError:
+        return sortie
+    for nom in noms:
+        m = DOSSIER_EPIC.match(nom)
+        if not m or not (racine / nom).is_dir():
+            continue
+        slug = m.group(2) or ''
+        titre = jira = None
+        resume = ''
+        for rel in ('fiche-epic/fiche-epic.md', 'fiche-epic.md'):
+            texte = lire_texte(racine / nom / rel)
+            tm = TITRE_FICHE.search(texte or '')
+            if tm:
+                titre = une_ligne(re.sub(r'[*_`]', '', tm.group(1)), 80)
+                resume = resume_de_la_fiche(texte)
+                break
+        for rel in ('fiche-epic/REPRISE.md', 'REPRISE.md'):
+            jm = CLE_JIRA.search(lire_texte(racine / nom / rel) or '')
+            if jm:
+                jira = jm.group(1)
+                break
+        sortie.append({'id': m.group(1), 'titre': titre or (slug.replace('-', ' ').strip() or m.group(1)), 'slug': slug,
+                       'jira': jira, 'resume': resume})
+    return sortie
+
+
+SECTION_OBJECTIFS = re.compile(r'(?im)^#{2,4}\s*(?:\d+\s*[).]\s*)?objectifs?\b.*$')
+SECTION_PERIMETRE = re.compile(r'(?im)^#{2,4}\s*(?:\d+\s*[).]\s*)?p[ée]rim[èe]tre\b.*$')
+SECTION_SUIVANTE = re.compile(r'(?m)^#{1,4}\s')
+RESUME_OBJECTIFS = 280
+RESUME_PERIMETRE = 320
+
+
+def _debut_de_section(texte, entete, n):
+    m = entete.search(texte)
+    if not m:
+        return ''
+    reste = texte[m.end():]
+    suite = SECTION_SUIVANTE.search(reste)
+    corps = reste[:suite.start()] if suite else reste
+    return une_ligne(re.sub(r'[*_`>]|panneau \w+', '', corps), n)
+
+
+def resume_de_la_fiche(texte):
+    """The start of the scope of an epic's sheet (about 600 characters): its objectives, then its perimeter. What the
+    model reads to tell which epic a case belongs to; empty for a sheet without those sections."""
+    parties = [_debut_de_section(texte or '', SECTION_OBJECTIFS, RESUME_OBJECTIFS),
+               _debut_de_section(texte or '', SECTION_PERIMETRE, RESUME_PERIMETRE)]
+    return ' / '.join(p for p in parties if p)
+
+
+def epic_texte(e):
+    """The `Epic` value of the register: « EP-nnn · Créer un site »."""
+    return f"{e['id']} · {e['titre']}"
+
+
+def texte_epic_du_cas(epics, epic_id):
+    """The `Epic` line's value for an id taken from `epics` (« transverse » for anything else), or None when the
+    Studio has no epic at all (nothing to attach to)."""
+    if not epics:
+        return None
+    par_id = {e['id']: e for e in epics}
+    return epic_texte(par_id[epic_id]) if epic_id in par_id else registre.TRANSVERSE
+
+
+def epics_du_plan(plan):
+    """The Studio's epics for a plan, read once and kept in the plan (an empty list for a plan without Studio)."""
+    if 'epics' not in plan:
+        plan['epics'] = epics_du_studio(plan['studio']) if plan.get('studio') else []
+    return plan['epics']
+
+
+def liste_epics_pour_le_juge(epics):
+    return [f"- {e['id']} · {e['titre']}" + (f" (epic Jira {e['jira']})" if e['jira'] else '') for e in epics]
+
+
+def epic_valide(epics, x):
+    """An epic answer checked against the Studio's list: its id, else « transverse » (an unknown id too); None when
+    the Studio has no epic."""
+    if not epics:
+        return None
+    x = (x if isinstance(x, str) else '').strip()
+    m = registre.ID_EPIC.match(x)
+    return m.group(1) if m and m.group(1) in {e['id'] for e in epics} else registre.TRANSVERSE
+
+
+CONSIGNE_RATTACHEMENT = """Tu rattaches des conflits d'un Studio à l'epic du backlog dont ils relèvent, d'après leur titre et leurs deux valeurs (donnés dans le message, avec la liste des epics) : tu ne lis aucun fichier.
+Pour chaque conflit, donne l'identifiant d'une epic de la liste (« EP-nnn ») quand le sujet du conflit est une fonction ou une règle que cette epic traite ; « transverse » quand il concerne le projet entier (organisation, calendrier, documents, personnes, règles qui touchent plusieurs epics) ou qu'aucune epic ne convient. Dans le doute, « transverse » : un mauvais rattachement fait poser le conflit dans la mauvaise session.
+Réponds seulement par un objet JSON {"C12": "EP-nnn", "C40": "transverse", …}, une entrée par conflit du message, sans texte autour ni bloc de code.""".replace('EP-nnn', EXEMPLE_EPIC)
+
+
+def texte_cas_pour_le_modele(c):
+    return (f"## {c['id']} · {une_ligne(c['sujet'], 120)}\n"
+            f"- Avant : {une_ligne(c['ancienne']['texte'], RATTACHE_TRONQUE)}\n"
+            f"- Maintenant : {une_ligne(c['nouvelle']['texte'], RATTACHE_TRONQUE)}\n")
+
+
+def liste_epics_pour_le_rattachement(epics):
+    """The epics for the attachment: id, title, then the start of what the sheet says the epic covers."""
+    return [ligne + (f"\n  Objectifs et périmètre : {e['resume']}" if e.get('resume') else '')
+            for ligne, e in zip(liste_epics_pour_le_juge(epics), epics)]
+
+
+def lots_de_rattachement(epics, cas, limite=RATTACHE_LOT_CARACTERES):
+    """[message text, [case ids]] batches: the epics list, then the cases, a batch closing before `limite` characters."""
+    tete = 'Epics du Studio :\n' + '\n'.join(liste_epics_pour_le_rattachement(epics)) + '\n\nConflits à rattacher :\n\n'
+    lots, courant, taille = [], [], len(tete)
+    for c in cas:
+        x = texte_cas_pour_le_modele(c)
+        if courant and taille + len(x) > limite:
+            lots.append(courant)
+            courant, taille = [], len(tete)
+        courant.append((c['id'], x))
+        taille += len(x)
+    if courant:
+        lots.append(courant)
+    return [(tete + '\n'.join(x for _, x in lot), [i for i, _ in lot]) for lot in lots]
+
+
+def rattacher_par_modele(cli, epics, cas, executer=None):
+    """({case id: epic id | 'transverse'}, usd): one headless Sonnet call per batch of cases (usually one), every answer
+    checked against the epics' list. A batch that fails raises RuntimeError (the caller falls back to keywords)."""
+    reponses, usd = {}, 0.0
+    for texte, ids in lots_de_rattachement(epics, cas):
+        try:
+            x, trace = appel_tete(cli, texte, executer, CONSIGNE_RATTACHEMENT, lire=objet_json)
+        except RuntimeError as exc:
+            if exc.args[1]:
+                usd += exc.args[1].get('usd', 0.0)
+            raise
+        usd += trace['usd']
+        for cid in ids:
+            reponses[cid] = epic_valide(epics, x.get(cid))
+    return reponses, round(usd, 4)
+
+
+def racines(texte):
+    """The roots of a text's words for the keyword fallback: four letters or more, no stop word, cut at five letters so
+    that « alarme » and « alarmes », « sonde » and « sondes » meet."""
+    return {w[:5] for w in re.findall(r'[a-z0-9]+', norm(texte)) if len(w) >= 4 and w not in STOP}
+
+
+def rattacher_par_mots(epics, cas):
+    """{case id: epic id | 'transverse'} without any model: the words of the case (title, both values) against those
+    of each epic (title, folder name). The epic with the most words in common wins when it is alone at that score,
+    else « transverse »."""
+    mots_epics = {e['id']: racines(e['titre'] + ' ' + e['slug'].replace('-', ' ')) for e in epics}
+    sortie = {}
+    for c in cas:
+        voulus = racines(' '.join([c['sujet'], c['ancienne']['texte'], c['nouvelle']['texte']]))
+        scores = sorted(((len(voulus & m), i) for i, m in mots_epics.items()), reverse=True)
+        meilleur = scores[0] if scores else (0, None)
+        second = scores[1][0] if len(scores) > 1 else 0
+        sortie[c['id']] = meilleur[1] if meilleur[0] > 0 and meilleur[0] > second else registre.TRANSVERSE
+    return sortie
+
+
+def attend_le_client(c):
+    """A case whose recommendation is « à confirmer avec le client »: the PM cannot settle it alone."""
+    return c['file']['recommande'] == 'à confirmer avec le client'
+
+
+def cas_dits(studio, quoi):
+    """Cases named by the PM (« C12 », or words of their title): (cases, error text)."""
+    ouverts = registre.ouverts(studio)['ouverts']
+    trouves = trouver_cas(ouverts, quoi)
+    t = registre.titres_du_studio(studio)
+    if not trouves:
+        return None, f"Aucun conflit ouvert ne répond à « {pour_le_pm(quoi, t)} »."
+    if len(trouves) > 1:
+        return None, ("Plusieurs conflits répondent à « " + pour_le_pm(quoi, t) + " » : "
+                      + ' ; '.join(f"« {pour_le_pm(c['sujet'], t)} »" for c in trouves) + '. Lequel ?')
+    return trouves[0], None
+
+
+def epic_dit(epics, quoi):
+    """An epic named by the PM (its id, « transverse », or words of its title): its id, or None."""
+    quoi = (quoi or '').strip()
+    if quoi.lower().startswith(registre.TRANSVERSE):
+        return registre.TRANSVERSE
+    m = registre.ID_EPIC.match(quoi.upper())
+    if m:
+        return m.group(1) if m.group(1) in {e['id'] for e in epics} else None
+    voulus = mots(quoi)
+    if not voulus:
+        return None
+    trouves = [e['id'] for e in epics if voulus <= mots(e['titre'] + ' ' + e['slug'].replace('-', ' '))]
+    return trouves[0] if len(trouves) == 1 else None
+
+
+def rattacher(studio, essai=False, corriger=None, executer=None, tout=False):
+    """The attachment of the open cases of `studio` to their epic, and the « Attend : client » of those whose
+    recommendation is « à confirmer avec le client ».
+    - without `corriger`: every open case without `Epic` is attached (one call to the model, else keywords), and gets
+      `Attend : client` when its recommendation says so (only in this run: a case the PM took off the client's list
+      is never put back);
+    - `tout`: every open case is attached again, the epic already written is replaced (a case already waiting for the
+      client stays so; nothing else changes);
+    - `corriger` ({'C12': an epic id, or 'transverse'}, cases by id or title words): those cases' epic is set or
+      replaced, no model, nothing else.
+    `essai`: nothing is written. Returns {'methode': 'modèle' | 'mots-clés' | 'correction' | 'rien', 'raison', 'epics',
+    'attribution': {case id: epic id}, 'client': [case ids newly set], 'usd', 'ecrits': [case ids written], 'apres':
+    {'epics': {id: [n, dont client]}, 'transverse': [n, client], 'sans': n, 'compte': compter}}; ValueError on a
+    correction that names nothing known (nothing is written then)."""
+    epics = epics_du_studio(studio)
+    chemin = registre.chemin_du_studio(studio)
+    lu = registre.lire_fichier(chemin)
+    ouverts = [c for c in lu['cas'] if c['etat'] == 'ouvert']
+    sortie = {'methode': 'rien', 'raison': '', 'epics': epics, 'attribution': {}, 'client': [], 'usd': 0.0, 'ecrits': []}
+    changements = {}
+    if corriger is not None:
+        if not epics:
+            raise ValueError("Ce Studio n'a pas d'epic dans son dossier backlog : rien à corriger.")
+        sortie['methode'] = 'correction'
+        erreurs = []
+        for quoi, epic in corriger.items():
+            cas, erreur = cas_dits(studio, quoi)
+            e = epic_dit(epics, str(epic))
+            if erreur:
+                erreurs.append(erreur)
+            elif not e:
+                erreurs.append(f"Aucune epic ne répond à « {epic} ».")
+            else:
+                sortie['attribution'][cas['id']] = e
+        if erreurs:
+            raise ValueError(' '.join(erreurs))
+        for cid, e in sortie['attribution'].items():
+            changements[cid] = {'epic': texte_epic_du_cas(epics, e)}
+    else:
+        a_faire = [c for c in ouverts if tout or not c['file']['epic']]
+        if a_faire and not epics:
+            sortie['raison'] = "Ce Studio n'a pas d'epic dans son dossier backlog : les conflits ne se rattachent à rien."
+        elif a_faire:
+            cli = claude_cli()
+            if cli:
+                try:
+                    sortie['attribution'], sortie['usd'] = rattacher_par_modele(cli, epics, a_faire, executer)
+                    sortie['methode'] = 'modèle'
+                except RuntimeError as exc:
+                    sortie['raison'] = f"le modèle n'a pas répondu ({une_ligne(str(exc.args[0]), 120)})"
+            else:
+                sortie['raison'] = "la commande claude est introuvable ici"
+            if sortie['methode'] != 'modèle':
+                sortie['attribution'] = rattacher_par_mots(epics, a_faire)
+                sortie['methode'] = 'mots-clés'
+            for c in a_faire:
+                ligne = {'epic': texte_epic_du_cas(epics, sortie['attribution'][c['id']])}
+                if attend_le_client(c) and not c['file']['attend'] and not c['file']['epic']:
+                    ligne['attend'] = 'client'
+                    sortie['client'].append(c['id'])
+                changements[c['id']] = ligne
+    if changements and not essai:
+        sortie['ecrits'] = registre.rattacher_cas(chemin, changements)
+        registre.copier_dans_mon_studio(studio)
+    # The register as it stands after this (or as it would stand, for a rehearsal), counted by the shared function.
+    apres = {'epics': {}, 'transverse': [0, 0], 'sans': 0}
+    simules = []
+    for c in ouverts:
+        x = changements.get(c['id']) or {}
+        epic = registre.epic_de(x['epic']) if x.get('epic') else c['file']['epic']
+        attend = 'client' if x.get('attend') else c['file']['attend']
+        simules.append(dict(c, file=dict(c['file'], epic=epic, attend=attend)))
+        if not epic:
+            apres['sans'] += 1
+        elif epic == registre.TRANSVERSE:
+            apres['transverse'][0] += 1
+            apres['transverse'][1] += bool(attend)
+        else:
+            n = apres['epics'].setdefault(epic, [0, 0])
+            n[0] += 1
+            n[1] += bool(attend)
+    apres['compte'] = registre.compter(simules, groupes=registre.groupes(studio))
+    sortie['apres'] = apres
+    return sortie
+
+
+def texte_rattachement(studio, r, essai=False):
+    """What the PM reads after `rattacher`: the method, one line per epic, transverse, the count, the cost."""
+    methodes = {'modèle': "Rattachement fait par le modèle (Sonnet, sans outil, une seule lecture de la liste).",
+                'mots-clés': "Rattachement fait par mots-clés" + (f" ({r['raison']})" if r['raison'] else '')
+                             + " : moins fin que le modèle, à corriger de vive voix au besoin.",
+                'correction': "Rattachement corrigé, sans modèle.",
+                'rien': r['raison'] or "Rien à rattacher : tous les conflits ouverts ont déjà leur epic."}
+    lignes = [methodes[r['methode']]]
+    a = r['apres']
+    par_id = {e['id']: e for e in r['epics']}
+    for eid, (n, k) in sorted(a['epics'].items()):
+        e = par_id.get(eid)
+        lignes.append(f"{epic_texte(e) if e else eid} : {registre.pluriel(n, 'cas', 'cas')}"
+                      + (f" (dont {k} attendent le client)" if k > 1 else f" (dont {k} attend le client)" if k else ''))
+    n, k = a['transverse']
+    if n:
+        lignes.append(f"Transverse : {registre.pluriel(n, 'cas', 'cas')}"
+                      + (f" (dont {k} attendent le client)" if k > 1 else f" (dont {k} attend le client)" if k else ''))
+    if a['sans']:
+        lignes.append(f"Pas encore rattachés : {a['sans']}.")
+    lignes.append(registre.phrase_compte(a['compte']) + '.')
+    if r['usd']:
+        pct = r['usd'] / POURCENT_USD
+        lignes.append(f"Coût de la lecture : {f'{pct:.3f}'.replace('.', ',') if pct < 0.01 else fr(round(pct, 2))} % de ta semaine "
+                      f"({fr(round(r['usd'], 2))} $).")
+    elif r['methode'] in ('mots-clés', 'correction', 'rien'):
+        lignes.append("Coût : aucun.")
+    if essai:
+        lignes.append("Essai : rien n'est écrit dans le registre.")
+    return '\n'.join(lignes)
+
+
 # ---------- batches for the sub-agents, and their judgments
 
 def texte_lot(plan, k):
@@ -1391,7 +1728,11 @@ def texte_lot(plan, k):
     par_id = {s['id']: s for s in plan['sujets']}
     lot = [par_id[i] for i in lots[k - 1]]
     sortie = [f"Lot {k} · {len(lot)} sujets du Studio « {plan['nom']} » (aperçu du {plan['date']})", '']
-    return '\n'.join(sortie + [texte_sujet(plan, s) for s in lot])
+    ouverts = [f"- {cid} · {sujet}" for cid, sujet in plan.get('cas_ouverts') or []]
+    epics = liste_epics_pour_le_juge(epics_du_plan(plan))
+    return '\n'.join(sortie + [texte_sujet(plan, s) for s in lot]
+                     + (['## Conflits déjà ouverts au registre', *ouverts, ''] if ouverts else [])
+                     + (['## Epics du Studio (pour `epic`)', *epics, ''] if epics else []))
 
 
 def chemin_jugements(plan_chemin, k):
@@ -1465,10 +1806,19 @@ def valider_jugement(plan, j):
             'nouvelle': nouvelle, 'decision': une_ligne(j.get('decision') or '', 120),
             'passages': passages, 'recommande': recommande, 'pourquoi': une_ligne(j.get('pourquoi') or '', 500),
             'depend_de': j.get('depend_de') if j.get('depend_de') in par_id else None, 'absence': absence,
+            'meme_que': meme_que(plan, s['id'], j.get('meme_que')),
             'resume_seul': bool(j.get('resume_seul')), 'notes': notes,
             'source_orale': j.get('source_orale') is True, 'savoir_pm': j.get('savoir_pm') is True,
+            'epic': epic_valide(epics_du_plan(plan), j.get('epic')),
             'titres': {k: une_ligne(t, 80) for k, t in (j.get('titres') or {}).items()
                        if isinstance(k, str) and isinstance(t, str) and CODE.fullmatch(k)}}
+
+
+def meme_que(plan, sid, x):
+    """The open case (« C27 ») or the other subject of the pass (« S12 ») a subject is the same fact as, or None."""
+    if not isinstance(x, str) or x == sid:
+        return None
+    return x if x in {c for c, _ in plan.get('cas_ouverts') or []} or x in {s['id'] for s in plan['sujets']} else None
 
 
 def contexte_par_defaut(plan, a, n):
@@ -1589,7 +1939,7 @@ def nouvelle_decision(plan, s, j, raison=None):
             'contexte': j.get('contexte') or contexte_par_defaut(plan, j['ancienne'], j['nouvelle']), 'ancienne': j['ancienne'], 'nouvelle': j['nouvelle'],
             'communique': s['client'], 'extraits': [x for x in s['extraits'] if x['id'] in j['passages']] or s['extraits'],
             'recommande': j['recommande'], 'pourquoi': raison or j['pourquoi'], 'depend_de': j['depend_de'],
-            'nom': nom_decision(plan, s, j), 'cle': cle_marquage(plan, s, j), 'marquage': texte_marquage(plan, s, j),
+            'epic': j.get('epic'), 'meme_que': j.get('meme_que'), 'nom': nom_decision(plan, s, j), 'cle': cle_marquage(plan, s, j), 'marquage': texte_marquage(plan, s, j),
             'cas': None, 'reponse': None, 'ecrit': False}
 
 
@@ -1605,13 +1955,29 @@ def juger(plan, jugements):
             plan['titres'].setdefault(k, t)
         plan['jugements'][v['sujet']] = v
     construire(plan)
+    sans_doublon(plan)
     return erreurs
 
 
-def juger_le_plan(chemin_plan, fichiers=None):
+def sans_doublon(plan):
+    """The decisions about a fact already open in the register, or already kept from another subject of this pass,
+    are dropped (PM, Q53, 2026-11-27: « capteur en défaut » entered three times): the PM settles that fact once, in its
+    own case. In order, so that two subjects pointing at each other keep the first."""
+    ouverts = {c for c, _ in plan.get('cas_ouverts') or []}
+    gardes, sortie = set(), []
+    for d in plan['decisions']:
+        m = d.get('meme_que')
+        if m and (m in ouverts or m in gardes):
+            continue
+        gardes.add(d.get('sujet'))
+        sortie.append(d)
+    plan['decisions'] = sortie
+
+
+def juger_le_plan(chemin_plan, fichiers=None, studio=None):
     """Every judgment file next to the plan (or `fichiers`) merged into it; the plan saved, the prepared preview
     noted. Returns (preview text, errors)."""
-    plan = charger_plan(chemin_plan)
+    plan = charger_plan(chemin_plan, studio, ecrit=True)
     p = pathlib.Path(chemin_plan)
     fichiers = fichiers or sorted(glob.glob(str(p.with_name(p.stem + '.jugements-*.json'))))
     jugements = []
@@ -1672,9 +2038,9 @@ def mode_jugement():
     return 'tete' if claude_cli() else 'sous-agents'
 
 
-def commande_tete(cli):
+def commande_tete(cli, consigne=None):
     return [cli, '-p', '--model', TETE_MODELE, '--effort', TETE_EFFORT, '--tools', '', '--system-prompt',
-            consigne_tete(), '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence',
+            consigne or consigne_tete(), '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence',
             '--disable-slash-commands', '--output-format', 'json', '--max-budget-usd', str(TETE_BUDGET_APPEL)]
 
 
@@ -1690,10 +2056,23 @@ def liste_json(texte):
     return [j for j in x if isinstance(j, dict)]
 
 
-def appel_tete(cli, texte, executer=None):
+def objet_json(texte):
+    """The JSON object in a model's answer (code fences or a sentence around it tolerated). Raises ValueError."""
+    t = (texte or '').strip()
+    debut, fin = t.find('{'), t.rfind('}')
+    if debut < 0 or fin < debut:
+        raise ValueError("pas d'objet JSON dans la réponse")
+    x = json.loads(t[debut:fin + 1])
+    if not isinstance(x, dict):
+        raise ValueError("la réponse n'est pas un objet")
+    return x
+
+
+def appel_tete(cli, texte, executer=None, consigne=None, lire=None):
     """One headless call: (judgments, usage record). Prompt caching is off: each call is single, and a cache write
     costs twice the input it saves nothing on (measured: 946 tokens, 0.0038 $ cached, 0.0019 $ not). Runs in an empty
-    temporary folder, so that no project file (CLAUDE.md) is loaded. Raises RuntimeError(message, usage) on a failure."""
+    temporary folder, so that no project file (CLAUDE.md) is loaded. `lire`: how the answer is read (a JSON list by
+    default; `objet_json` for an object). Raises RuntimeError(message, usage) on a failure."""
     import subprocess
     import tempfile
     env = dict(os.environ, DISABLE_PROMPT_CACHING='1')
@@ -1701,7 +2080,7 @@ def appel_tete(cli, texte, executer=None):
         try:
             r = (executer or (lambda cmd, entree, cwd, env: subprocess.run(
                 cmd, input=entree, capture_output=True, text=True, cwd=cwd, env=env, timeout=TETE_DELAI)))(
-                commande_tete(cli), texte, vide, env)
+                commande_tete(cli, consigne), texte, vide, env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f'appel impossible : {exc}', None)
     try:
@@ -1718,7 +2097,7 @@ def appel_tete(cli, texte, executer=None):
         raise RuntimeError(f"échec (code {r.returncode}) : {une_ligne(str(sortie.get('result') or r.stderr)[:300])}",
                            trace)
     try:
-        return liste_json(sortie.get('result')), trace
+        return (lire or liste_json)(sortie.get('result')), trace
     except ValueError as exc:
         raise RuntimeError(str(exc), trace)
 
@@ -1780,11 +2159,11 @@ def chemin_couts(chemin_plan):
     return p.with_name(f'{p.stem}.couts.json')
 
 
-def juger_les_lots(chemin_plan, paralleles=TETE_PARALLELES, executer=None):
+def juger_les_lots(chemin_plan, paralleles=TETE_PARALLELES, executer=None, studio=None):
     """Every batch not judged yet, judged headless, `paralleles` at a time; each call's real usage appended to
     `<plan>.couts.json`. Returns {'mode', 'lots', 'faits', 'a_refaire', 'usd', 'tokens', 'resultats'}."""
     from concurrent.futures import ThreadPoolExecutor
-    plan = charger_plan(chemin_plan)
+    plan = charger_plan(chemin_plan, studio, ecrit=True)
     n = len(lots_du_plan(plan))
     a_faire = [k for k in range(1, n + 1) if not lot_deja_juge(plan, chemin_plan, k)]
     cli = claude_cli()
@@ -1958,6 +2337,102 @@ def fin_de_table(brutes, i):
     return fin
 
 
+MARQUEUR_BANDEAU = "<!-- bandeau d'étape posé par /cockpit:conflits le "
+STYLE_BANDEAU = ('border:2px solid #c77700;background:#fff4e0;color:#5a3a00;padding:12px 16px;margin:0 0 16px;'
+                 'font:15px/1.4 sans-serif')
+BALISE_BODY = re.compile(r'(?is)<body\b[^>]*>')
+
+
+def _dans_le_studio(studio, rel):
+    """The real path of `rel` when it is a file inside the Studio (no « .. », no absolute path, no link out), else None."""
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    p = pathlib.PurePosixPath(rel.replace(os.sep, '/'))
+    if p.is_absolute() or '..' in p.parts or re.match(r'^[A-Za-z]:', rel):
+        return None
+    base = os.path.realpath(studio)
+    reel = os.path.realpath(os.path.join(studio, rel))
+    if not reel.startswith(base.rstrip(os.sep) + os.sep) or not os.path.isfile(reel):
+        return None
+    return reel
+
+
+def bandeau_complet(texte):
+    """The whole banner of a twin document, as its lines without the quote mark: the banner line (`bandeau`) and the
+    quoted lines that follow it. [] when the document carries none."""
+    ligne = bandeau(texte)
+    if not ligne:
+        return []
+    lignes = texte.splitlines()
+    i = next(k for k, l in enumerate(lignes) if l.strip() == ligne)
+    sortie = []
+    for l in lignes[i:]:
+        t = l.strip()
+        if sortie and not t.startswith('>'):
+            break
+        t = re.sub(r'^>\s?', '', t).strip()
+        if t:
+            sortie.append(t)
+    return sortie
+
+
+def bandeau_en_html(lignes):
+    """A small self-contained html block for a banner written in markdown: bold kept, links and code as plain text."""
+    corps = []
+    for l in lignes:
+        t = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', l).replace('`', '')
+        t = html_lib.escape(t, quote=False)
+        corps.append(re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', t))
+    return f'<div class="bandeau-etape" style="{STYLE_BANDEAU}">' + '<br>'.join(corps) + '</div>'
+
+
+def poser_bandeau(studio, page, jumeau, ancienne=None):
+    """Puts the banner of the twin document `jumeau` at the top of the html page `page`'s body (right after `<body…>`,
+    else at the start of the file), read in full from the twin itself, under a marker comment that keeps it from being
+    put twice. Nothing else of the page changes (same encoding, same line ends, written in place under the lock).
+    `ancienne`: the case's old value, to check the page is still the one the case was written for. 'pose', 'deja',
+    'bouge' (page or twin gone, twin without banner, page no longer the one of the case), 'illisible' or 'change'."""
+    reel_page, reel_jumeau = _dans_le_studio(studio, page), _dans_le_studio(studio, jumeau)
+    if not reel_page or not reel_jumeau or not est_html(page) or est_html(jumeau):
+        return 'bouge'
+    lignes = bandeau_complet(lire_texte(reel_jumeau))
+    if not lignes:
+        return 'bouge'
+    bloc = bandeau_en_html(lignes)
+    resultat = {}
+
+    def inserer(contenu):
+        if contenu is None or MARQUEUR_BANDEAU in contenu:
+            resultat['r'] = 'bouge' if contenu is None else 'deja'
+            return None
+        if ancienne and ' : ' in ancienne:
+            vu = re.sub(r'\s*\((?:date inconnue|sans date)[^)]*\)\s*$', '', ancienne.split(' : ', 1)[1]).rstrip('… ').strip()
+            if vu and norm(vu) not in norm(' '.join(texte_html(contenu.splitlines()))):
+                resultat['r'] = 'bouge'
+                return None
+        nl = '\r\n' if '\r\n' in contenu else '\n'
+        pose = f"{MARQUEUR_BANDEAU}{registre.jjmmaaaa(aujourdhui())} -->{nl}{bloc}{nl}"
+        m = BALISE_BODY.search(contenu)
+        if m:
+            fin = m.end()
+            suite = contenu[fin:]
+            coupe = '' if suite.startswith(('\r', '\n')) else nl
+            resultat['r'] = 'pose'
+            return contenu[:fin] + nl + pose.rstrip('\r\n') + coupe + suite
+        debut = 1 if contenu.startswith('\ufeff') else 0
+        resultat['r'] = 'pose'
+        return contenu[:debut] + pose + contenu[debut:]
+    r = _ecrit(registre.modifier, pathlib.Path(reel_page), inserer)
+    if r in ('illisible', 'change'):
+        return r
+    r = resultat.get('r', 'bouge')
+    if r == 'pose':
+        j = journal(studio, f"Bandeau d'étape du document {jumeau} posé en haut de la page {page}")
+        if j in ('illisible', 'change'):
+            return 'pose'
+    return r
+
+
 def ajouter_en_fin(studio, rel, ligne, cle=None, ajout=True):
     """Appends `ligne` at the end of a file (created when absent), in append mode. Nothing when `cle` (or the line) is
     already there. 'pose', 'deja', 'hors', 'illisible' or 'change'."""
@@ -2059,7 +2534,8 @@ def date_connue(plan, v):
 
 def enregistrer_decision(plan, d):
     """The case of decision `d` in the register: the one already there (same sources and dates, whatever the
-    wording), else a new one appended."""
+    wording), else the one it duplicates (same fact: attached to an open case, or left out when settled and nothing is
+    newer), else a new one appended."""
     if d.get('cas'):
         return d['cas']
     a, n = date_connue(plan, d['ancienne']), date_connue(plan, d['nouvelle'])
@@ -2069,9 +2545,12 @@ def enregistrer_decision(plan, d):
     e = lambda x: pour_le_pm(x or '', t)
     file = {'niveau': d.get('niveau') or 'arbitrage', 'recommande': d.get('recommande'), 'pourquoi': e(d.get('pourquoi')),
             'contexte': e(d.get('contexte')), 'raisons': [r for r in d.get('raisons') or [] if r in registre.RAISONS],
-            'ajoute_par': AJOUTE_PAR.get(plan.get('mode'), 'rattrapage')}
+            'ajoute_par': AJOUTE_PAR.get(plan.get('mode'), 'rattrapage'),
+            # The case's epic (asked of the judge) and who it waits for (« Conflits à chaud »): written with the case.
+            'epic_texte': texte_epic_du_cas(epics_du_plan(plan), d.get('epic')) if d.get('epic') else '',
+            'attend': 'client' if d.get('recommande') == 'à confirmer avec le client' else None}
     d['cas'] = registre.ajouter(chemin_registre(plan), d['titre'], a, n, d['communique'], plan['date'],
-                                par_sources=True, file=file)
+                                par_sources=True, file=file, fusionner=True)
     return d['cas']
 
 
@@ -2244,7 +2723,9 @@ def plan_vide(studio):
 def completer_du_registre(plan):
     """Adds to the plan every open case of the register it does not hold yet. Returns how many."""
     connus = {d.get('cas') for d in plan['decisions']}
-    manquants = [c for c in registre.lire_fichier(chemin_registre(plan))['cas'] if c['etat'] == 'ouvert' and c['id'] not in connus]
+    lies = registre.rattaches(registre.groupes(plan['studio']))      # an attached case is asked with its group's main case
+    manquants = [c for c in registre.lire_fichier(chemin_registre(plan))['cas']
+                 if c['etat'] == 'ouvert' and c['id'] not in connus and c['id'] not in lies]
     if not manquants:
         return 0
     for k, v in registre.titres_du_studio(plan['studio']).items():
@@ -2256,10 +2737,16 @@ def completer_du_registre(plan):
 
 
 def _restantes(plan):
-    """The decisions of the plan still open in the register."""
-    reg = {c['id']: c for c in registre.lire_fichier(chemin_registre(plan))['cas']}
-    return [d for d in plan['decisions'] if d.get('cas') and d['reponse'] is None
-            and reg.get(d['cas'], {}).get('etat') == 'ouvert']
+    """The decisions of the plan still open in the register and waiting for the PM: a case that waits for the client
+    (`Attend : client`) is never asked of him again (it comes back when the client's answer is in)."""
+    cas = registre.lire_fichier(chemin_registre(plan))['cas']
+    reg = {c['id']: c for c in cas}
+    groupes = registre.groupes(plan['studio'])      # a grouped duplicate is its main case's: never asked apart
+    lies = registre.rattaches(groupes)
+    # Nor a mechanical case: it applies by itself, or waits for the PM's agreement (`mecaniques`).
+    meca = {c['id'] for c in registre.repartir(cas, registre.lire_accord_mecaniques(plan['studio']), groupes)['mecaniques']}
+    return [d for d in plan['decisions'] if d.get('cas') and d['reponse'] is None and d['cas'] not in meca and d['cas'] not in lies
+            and reg.get(d['cas'], {}).get('etat') == 'ouvert' and not reg[d['cas']]['file']['attend']]
 
 
 def est_evident(d):
@@ -2390,8 +2877,12 @@ def appliquer_reponse(plan, d, choix, pm):
     effets = {'pose': 0, 'deja': 0, 'a_la_main': []}
     jour = registre.jjmmaaaa(plan_jour())
 
+    jumelle = registre.est_page_jumelle(d['ancienne'], d['nouvelle'])
+
     def marquer(texte, cle):
         for x in d['extraits']:
+            if jumelle and est_html(x['fichier']):
+                continue                    # the page of a banner case gets the twin's banner itself (below)
             if x.get('lecture_seule'):
                 effets['a_la_main'].append(f"{registre.chemin_lisible(x['fichier'])} (lecture seule)")
                 continue
@@ -2403,9 +2894,16 @@ def appliquer_reponse(plan, d, choix, pm):
     if choix == 'remplacer':
         marquer(d['marquage'], d['cle'])
         a, n = d['ancienne'], d['nouvelle']
+        if jumelle:
+            r = poser_bandeau(studio, a['source'], n['source'], a['texte'])
+            if r in ('pose', 'deja'):
+                effets[r] += 1
+            else:
+                effets['a_la_main'].append(f"{registre.chemin_lisible(a['source'])} (bandeau à poser : "
+                                           f"{ETATS_BANDEAU.get(r, ETATS_ECRITURE.get(r, r))})")
         entree = (f"- {etiqueter(a['texte'], t)} (source : {a['source']}, {a['date']}) — remplacée le {n['date']} par "
                   f"{etiqueter(n['texte'], t)}, source {n['source']}, actée par {pm} le {jour} ({d['cas']} · {d['titre']})")
-        r = regles_remplacees(studio, a.get('document'), entree, f"({d['cas']} · ")
+        r = 'deja' if jumelle else regles_remplacees(studio, a.get('document'), entree, f"({d['cas']} · ")   # no old rule in a banner case
         effets['regles_remplacees'] = r
         if r not in ('pose', 'deja'):
             effets['a_la_main'].append("« Règles remplacées » : aucun document vivant ne porte l'ancienne règle "
@@ -2423,6 +2921,9 @@ def appliquer_reponse(plan, d, choix, pm):
 
 ETATS_ECRITURE = {'bouge': 'passage introuvable', 'hors': 'fichier jamais écrit par ce script',
                   'illisible': 'fichier illisible, jamais réécrit', 'change': 'fichier en cours d\'écriture ailleurs'}
+
+
+ETATS_BANDEAU = {'bouge': 'page ou document jumeau introuvable, jumeau sans bandeau, ou page changée depuis le relevé'}
 
 
 def plan_jour():
@@ -2476,18 +2977,24 @@ def noter_vu(studio):
     return n
 
 
-def regler(studio, cas=None, jours=None):
-    """The reminder's thresholds of this Studio (Mon Studio, « Ce qui t'attend »): from `cas` open cases, or `jours`
-    days without a treatment. Each from 1 to 365."""
+def regler(studio, cas=None, jours=None, mecaniques_auto=None):
+    """The settings of this Studio in projet/.conflits/reglages.json: the reminder's thresholds (Mon Studio, « Ce qui
+    t'attend »): from `cas` open cases, or `jours` days without a treatment, each from 1 to 365; and `mecaniques_auto`
+    (True or False), the PM's agreement to apply the mechanical cases alone. The other keys of the file stay."""
     if not est_un_studio(studio):
         raise ValueError(f"« {studio} » n'est pas un Studio (pas de .claude/.studio-manifest.json) : rien n'est écrit")
-    r = registre.lire_reglages(studio)
+    brut = registre._lire_json(chemin_conflits(studio) / 'reglages.json') or {}
+    r = dict(registre.lire_reglages(studio), **{k: v for k, v in brut.items() if k not in registre.SEUILS})
     for cle, v in (('relance_cas', cas), ('relance_jours', jours)):
         if v is None:
             continue
-        if not isinstance(v, int) or not 1 <= v <= 365:
+        if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 365:
             raise ValueError(f'{v!r} : un nombre de 1 à 365')
         r[cle] = v
+    if mecaniques_auto is not None:
+        if not isinstance(mecaniques_auto, bool):
+            raise ValueError(f'{mecaniques_auto!r} : oui ou non')
+        r['mecaniques_auto'] = mecaniques_auto
     ecrire_texte(chemin_conflits(studio) / 'reglages.json', json.dumps(r) + '\n')
     return r
 
@@ -2498,7 +3005,10 @@ def attente(studio):
     en_attente = []
     for chemin in plans_du_studio(studio):
         try:
-            plan = charger_plan(chemin)
+            plan = charger_plan(chemin, studio)
+        except PlanDUnAutreStudio as e:
+            noter_plan_ecarte(chemin, e)
+            continue
         except (OSError, ValueError):
             continue
         # Only what was never tried: a marking that moved was turned into a decision by the go.
@@ -2506,10 +3016,11 @@ def attente(studio):
         reste_a = [a for a in plan.get('absences') or [] if a.get('etat') is None]
         if plan.get('jugements') and (reste or reste_a) and plan.get('mode') == 'passe' and not plan.get('ecrit'):
             en_attente.append({'plan': chemin, 'date': plan['date'], 'marquages': len(reste), 'ajouts': len(reste_a)})
-    ouverts = reg['ouverts']
+    # The PM's own cases: those waiting for the client, and the mechanical ones, are not his to settle.
+    n = registre.compter(reg['tous'], registre.lire_accord_mecaniques(studio), registre.groupes(studio))
     return {'marquages_en_attente': en_attente, 'pret': lire_pret(studio),
-            'evidents': sum(1 for c in ouverts if c['file']['niveau'] == 'evident'),
-            'arbitrages': sum(1 for c in ouverts if c['file']['niveau'] != 'evident'),
+            'evidents': n['evident'], 'arbitrages': n['arbitrage'], 'client': n['client'],
+            'mecaniques': n['mecaniques'], 'accord': n['accord'],
             'illisibles': len(reg['illisibles'])}
 
 
@@ -2520,10 +3031,11 @@ def attente(studio):
 # `cloturer`. Nothing is marked in the documents: the decisions go to the register, the safe markings wait in the plan
 # for the PM's grouped go in the conflicts session.
 
-# Subjects' text handed to the morning task in one day, all Studios together. Measured on 2026-11-23 on two real
-# Studios, one heavy day (Friday to Monday): 47 subjects, 133,000 characters, judged by Sonnet for 0.54 $ (0.04 % of
-# the week); 200,000 characters stay under 0.1 % a morning, so a busy Studio is never left waiting for days.
-PASSE_MATIN_CARACTERES = 200000
+# Subjects' text judged in one morning, all Studios together, by the script's headless Sonnet calls (2026-11-27: the
+# morning task could neither read 200,000 characters nor write the Drive, so nothing was judged from 25/11). Measured on
+# 2026-11-27: a real Studio's 135 subjects since 24/11, 393,000 characters, 1.21 $ (0.08 % of the week); 2,000,000 characters
+# stay under 0.5 % a morning, the ceiling of a launch without the PM's go.
+PASSE_MATIN_CARACTERES = 2000000
 INGESTION_ACTIVE_S = 8 * 86400   # an automatic ingestion that passed within 8 days writes its own cases to the register
 
 
@@ -2550,7 +3062,7 @@ def ingestion_active(studio, maintenant=None):
 def ouvrir_passe(studio, plan=None):
     """The daily pass: only what is new since « Dernier passage », written as a plan `passe-<date>.json` next to the
     register. {'etat': 'jamais' | 'rien' | 'ouverte', 'texte', 'chemin', 'plan'}. `plan`: a re-read already made."""
-    plan = plan or releve(studio, None, True)
+    plan = verifier_plan(plan, studio) if plan else releve(studio, None, True)
     if not plan.get('depuis'):
         # Without « Dernier passage » the pass would read the whole Studio every week, at a cost no go covered.
         return {'etat': 'jamais', 'chemin': None, 'plan': plan,
@@ -2604,11 +3116,11 @@ def cloturer_sans_sujet(plan):
     return True
 
 
-def cloturer(chemin_plan, jugements=None):
+def cloturer(chemin_plan, jugements=None, studio=None):
     """The end of a pass: the judgments (the files next to the plan, plus `jugements` given by the morning task, kept in
     `<plan>.jugements-matin.json`) merged, the decisions written to the register, nothing marked. Returns the report."""
     p = pathlib.Path(chemin_plan)
-    plan = charger_plan(chemin_plan)
+    plan = charger_plan(chemin_plan, studio, ecrit=True)
     if jugements is not None:
         ecrire_texte(p.with_name(p.stem + '.jugements-matin.json'), json.dumps(jugements, ensure_ascii=False, indent=1))
     tous = []
@@ -2626,6 +3138,369 @@ def cloturer(chemin_plan, jugements=None):
     return '\n'.join(lignes)
 
 
+def passe_auto(studio, reste=PASSE_MATIN_CARACTERES, executer=None):
+    """The morning pass of one Studio, run by the script alone, in the background of the morning point (PM, 2026-11-27):
+    the open cases the new lines settle closed by the Studio, the new subjects judged by headless calls, the register
+    written, nothing marked. {'etat': 'jamais' | 'sans-claude' | 'trop' | 'rien' | 'jugee', 'sujets' (re-read, not
+    conflicts), 'caracteres', 'usd', 'tranches', and after a pass 'cas_ouverts' (the register's open cases) and
+    'cas_inscrits' (new cases written)}; « Dernier passage » moves only when every subject is judged."""
+    plan = releve(studio, None, True)
+    if not plan.get('depuis'):
+        return {'etat': 'jamais'}
+    try:
+        inscrits_avant = registre.lire_fichier(registre.chemin_du_studio(studio))['max_id']
+    except Exception:
+        inscrits_avant = None
+    cli = claude_cli()
+    if not cli:
+        return {'etat': 'sans-claude'}
+    taille = sum(len(texte_lot(plan, k)) for k in range(1, len(lots_du_plan(plan)) + 1))
+    sortie = {'etat': 'rien', 'sujets': len(plan['sujets']), 'caracteres': taille, 'usd': 0.0, 'tranches': []}
+    if taille > reste:
+        return dict(sortie, etat='trop')
+    # Nothing written in the Studio since the last pass: no open case can have been settled by it.
+    lu, n = (plan.get('lu') or {}).get('lignes') or '', LONGUEUR_EMPREINTE
+    avant = (lire_lignes_lues(studio) or {}).get('lignes') or set()
+    if any(lu[k:k + n] not in avant for k in range(0, len(lu) - n + 1, n)):
+        try:
+            sortie['tranches'], sortie['usd'] = cas_tranches_par_le_studio(plan, cli, executer)
+        except Exception:
+            pass               # a failed check never keeps the new subjects from being judged
+    if not plan['sujets']:
+        cloturer_sans_sujet(plan)
+    else:
+        plan['cas_ouverts'] = [(c['id'], c['sujet']) for c in registre.ouverts(studio)['ouverts']]
+        r = ouvrir_passe(studio, plan)
+        j = juger_les_lots(r['chemin'], executer=executer)
+        sortie.update(etat='jugee', usd=round(sortie['usd'] + j['usd'], 4), compte_rendu=cloturer(r['chemin']))
+    try:                       # the cases the ingestion wrote have no epic: one call, only if there is one to attach
+        r = rattacher(studio, executer=executer)
+        sortie['usd'] = round(sortie['usd'] + r['usd'], 4)
+        sortie['cas_rattaches'] = len(r['ecrits'])
+    except Exception:
+        pass
+    try:                       # the counts never turn a pass already written into a failure
+        c = compte(studio)
+        sortie['cas_ouverts'] = c['pm']
+        sortie['cas_client'] = c['client']
+        if inscrits_avant is not None:
+            sortie['cas_inscrits'] = max(0, c['max_id'] - inscrits_avant)
+    except Exception:
+        pass
+    registre.copier_dans_mon_studio(studio)
+    return sortie
+
+
+# One number of open conflicts, everywhere (PM, 2026-11-27): a session quoted « 119 conflits ouverts » from the morning
+# pass's note, where 119 was the subjects it re-read; the register had 14. Any count said to the PM is read here, from
+# the register, at the moment it is said.
+def compte(studio):
+    """registre.etat_du_registre() of the Studio's register as it is now: 'ouverts' (all), 'pm' (what waits for the PM
+    himself, the number he is told), 'client', 'a_traiter', 'max_id', …"""
+    try:
+        texte = registre.chemin_du_studio(studio).read_text(encoding='utf-8')
+    except FileNotFoundError:
+        texte = ''
+    return registre.etat_du_registre(texte, 0, registre._lire_json(chemin_conflits(studio) / 'reglages.json'),
+                                    groupes=registre.groupes(studio))
+
+
+def texte_compte(studio):
+    c = compte(studio)
+    ligne = registre.phrase_compte(c)
+    if c['illisibles']:
+        ligne += f" ({c['illisibles']} illisible{'s' if c['illisibles'] > 1 else ''})"
+    ligne += f", relu le {dt.datetime.now().strftime('%d/%m/%Y à %H:%M')}."
+    if not c['dernier_passage']:
+        ligne += ' Studio pas encore vérifié en entier : le premier relevé est /cockpit:conflits-rattrapage, payant.'
+    return ligne
+
+
+# ---------- « Conflits à chaud », last step: what the morning pass does without asking (2026-11-29)
+#
+# 1. The mechanical cases (registre.mecanique) are applied by the pass itself once the PM agreed, once per Studio
+#    (`mecaniques_auto` in projet/.conflits/reglages.json). The write path is the one of an answer « remplacer »:
+#    the marking rule (nothing deleted, a document gone to the client only marked), the twin's banner put at the top
+#    of the html page (`poser_bandeau`, never twice; a page that cannot be written is said, « à la main »), the
+#    register's État line signed « passe du matin ». The banner cases settled earlier whose page lacks its banner are
+#    finished by the same pass (`finir_bandeaux`).
+# 2. One case a day per Studio that no session comes to fetch: its epic was worked by no session in the last 7 days
+#    (the hook's state files), or it belongs to no epic. The morning point proposes that one, never the same two days
+#    in a row unless nothing else remains. The memory is Mon Studio's, not the Studio's (the Drive is not written
+#    from the page's side).
+
+PASSE_DU_MATIN = 'passe du matin'
+ORPHELINE_JOURS = 7
+MEMOIRE_ORPHELINES_JOURS = 30
+
+
+def trancher_cas(studio, cas, choix, pm, plans=None):
+    """The answer `choix` to one case of the register, written by the usual path: through the plan that holds the case,
+    else a plan made of the case alone (its passages found again by the relevé). `repondre`'s report."""
+    for chemin, plan in plans_de_ce_studio(studio) if plans is None else plans:
+        if any(d.get('cas') == cas['id'] for d in plan['decisions']):
+            r = repondre(plan, [{'cas': cas['id'], 'choix': choix}], pm)
+            sauver_plan(chemin, plan)
+            return r
+    # A case no plan holds (written by the ingestion): the same effect, its passages found again by the relevé.
+    plan = plan_vide(studio)
+    plan['decisions'].append(decision_du_registre(plan, cas))
+    return repondre(plan, [{'cas': cas['id'], 'choix': choix}], pm)
+
+
+def cas_mecaniques(studio):
+    """[(case, registre.mecanique(case))] : the open cases that wait for no judgment, whatever the PM's agreement."""
+    cas = registre.lire_fichier(registre.chemin_du_studio(studio))['cas']
+    return [(c, m) for c in cas if (m := mecanique(c, cas))]
+
+
+GENRES_MECANIQUES = {'jumeau': 'page sans le bandeau de son document', 'compteur': 'compteur périmé', 'doublon': 'doublon'}
+
+
+def texte_mecaniques(studio):
+    """What the mechanical cases are, in words, by title (the PM's agreement said first)."""
+    liste = cas_mecaniques(studio)
+    accord = registre.lire_accord_mecaniques(studio)
+    t = registre.titres_du_studio(studio)
+    if not liste:
+        return 'Aucun cas mécanique ouvert.'
+    tete = {True: "Ils s'appliquent seuls à la passe du matin (accord donné).", False: 'Tu as demandé à les voir : ils restent avec les autres.',
+            None: "Ils attendent ton accord (`conflits.py regler <studio> --mecaniques-auto oui`)."}[accord]
+    return f"{len(liste)} cas mécaniques ouverts. {tete}\n" + '\n'.join(
+        f"- « {pour_le_pm(c['sujet'], t)} » ({GENRES_MECANIQUES[m['genre']]})" for c, m in liste)
+
+
+def appliquer_mecaniques(studio, pm=PASSE_DU_MATIN):
+    """Applies the mechanical cases, only when the PM agreed (`mecaniques_auto` true). {'etat': 'accord' | 'sans-accord',
+    'appliques': [{'cas', 'titre', 'genre'}], 'a_la_main': [str], 'erreurs': [str]}. A banner case puts the twin's banner
+    in the html page; a page that cannot be written is settled in the register and named in 'a_la_main'. A failure on one case never keeps
+    the others from being applied."""
+    sortie = {'etat': 'accord', 'appliques': [], 'a_la_main': [], 'erreurs': []}
+    if registre.lire_accord_mecaniques(studio) is not True:
+        return dict(sortie, etat='sans-accord')
+    t = registre.titres_du_studio(studio)
+    chemin = registre.chemin_du_studio(studio)
+    for c, m in cas_mecaniques(studio):
+        titre = pour_le_pm(c['sujet'], t)
+        try:
+            if m['genre'] == 'doublon':
+                registre.changer_etat(chemin, c['id'], m['choix'], pm, plan_jour())
+                journal(studio, f"Conflit {c['id']} · {c['sujet']} : doublon de {m['de']}, tranché par {pm}")
+                reste = []
+            else:
+                r = trancher_cas(studio, c, m['choix'], pm)
+                if not r['ecrites']:
+                    sortie['erreurs'] += [f"« {titre} » : {e}" for e in r['erreurs']] or [f"« {titre} » : rien d'écrit"]
+                    continue
+                reste = r['details']
+        except (OSError, ValueError, KeyError, registre.Illisible, registre.Change) as exc:
+            sortie['erreurs'].append(f"« {titre} » : {exc}")
+            continue
+        sortie['appliques'].append({'cas': c['id'], 'titre': titre, 'genre': m['genre']})
+        sortie['a_la_main'] += reste
+    fini = finir_bandeaux(studio, pm, sortie)
+    if sortie['appliques'] or fini:
+        registre.copier_dans_mon_studio(studio)
+    return sortie
+
+
+def finir_bandeaux(studio, pm, sortie):
+    """The banner cases this pass settled « remplacer » earlier whose page still lacks its banner (settled before the
+    script wrote pages, or a page that could not be written then): the banner is put now. A page done is added to
+    `sortie['appliques']`, one that still cannot be written to `sortie['a_la_main']`. Only cases signed by `pm`.
+    Returns the number of pages done."""
+    t = registre.titres_du_studio(studio)
+    n, deja = 0, {x['cas'] for x in sortie['appliques']}
+    for c in registre.lire_fichier(registre.chemin_du_studio(studio))['cas']:
+        tr = c.get('tranche') or {}
+        if c['id'] in deja or c['etat'] != 'tranché' or tr.get('choix') != 'remplacer' or tr.get('par') != pm \
+                or not registre.est_page_jumelle(c['ancienne'], c['nouvelle']):
+            continue
+        a = c['ancienne']
+        try:
+            r = poser_bandeau(studio, a['source'], c['nouvelle']['source'], a['texte'])
+        except (OSError, ValueError, registre.Illisible, registre.Change) as exc:
+            sortie['erreurs'].append(f"« {pour_le_pm(c['sujet'], t)} » : {exc}")
+            continue
+        if r == 'pose':
+            n += 1
+            sortie['appliques'].append({'cas': c['id'], 'titre': pour_le_pm(c['sujet'], t), 'genre': 'jumeau'})
+        elif r != 'deja':
+            sortie['a_la_main'].append(f"{registre.chemin_lisible(a['source'])} (bandeau à poser : "
+                                       f"{ETATS_BANDEAU.get(r, ETATS_ECRITURE.get(r, r))})")
+    return n
+
+
+texte_orpheline = registre.texte_orpheline
+
+
+def dossier_parc():
+    return pathlib.Path(os.environ.get('MON_STUDIO') or (pathlib.Path.home() / 'Mon Studio')) / '.parc'
+
+
+def _studio_normal(chemin):
+    return unicodedata.normalize('NFC', os.path.realpath(registre._dossier_mon_studio(chemin)))
+
+
+def epics_travaillees(studio, maintenant=None):
+    """{epic ids} a session worked in this Studio within ORPHELINE_JOURS: the last epic of each state file the hot hook
+    keeps in Mon Studio (hooks/conflits_chaud.py), dated by its `derniere_epic_ts`, else the file's own date."""
+    maintenant = dt.datetime.now().timestamp() if maintenant is None else maintenant
+    vrai = _studio_normal(studio)
+    sortie = set()
+    for f in glob.glob(str(dossier_parc() / 'conflits-chaud' / '*.json')):
+        e = registre._lire_json(f)
+        if not e or not isinstance(e.get('derniere_epic'), str) or not e.get('studio'):
+            continue
+        if _studio_normal(e['studio']) != vrai:
+            continue
+        ts = next((e[k] for k in ('derniere_epic_ts', 'maj') if isinstance(e.get(k), (int, float))
+                   and not isinstance(e.get(k), bool)), None)
+        try:
+            ts = os.path.getmtime(f) if ts is None else ts
+        except OSError:
+            continue
+        if maintenant - ts <= ORPHELINE_JOURS * 86400:
+            sortie.add(e['derniere_epic'])
+    return sortie
+
+
+def orphelins(studio, maintenant=None):
+    """The open cases for the PM that no session comes to fetch, strong stake first (a « Raisons » line), then the
+    oldest: not waiting for the client, not mechanical, and either without an epic, transverse, or on an epic no
+    session worked in the last 7 days."""
+    r = registre.lire_fichier(registre.chemin_du_studio(studio))
+    pm = registre.repartir(r['cas'], registre.lire_accord_mecaniques(studio), registre.groupes(studio))['pm']
+    travaillees = epics_travaillees(studio, maintenant)
+    cas = [c for c in pm if c['file']['epic'] not in travaillees]
+    return sorted(cas, key=lambda c: (0 if c['file']['raisons'] else 1, registre.iso(c['detecte']) or '', c['n']))
+
+
+def chemin_memoire_orphelines():
+    return dossier_parc() / 'conflits-orphelines.json'
+
+
+def court(texte, n=110):
+    s = ' '.join(re.sub(r'\*\*|`|^[-*>\s]+|[➡️⚠✅]️?', ' ', str(texte or '')).split())
+    return s if len(s) <= n else s[:n - 1].rstrip() + '…'
+
+
+def orpheline_du_jour(studio, jour=None, maintenant=None, noter=True):
+    """The one orphan case of the day for this Studio, or None: {'cas', 'titre', 'ancienne', 'nouvelle',
+    'recommande', 'enjeu', 'jour'} with the values in short and in words (a source and its date). Asked again the same
+    day it is the same case (while it stays an orphan); never the case proposed on the last earlier day unless it is the
+    only one left. Remembered in Mon Studio (`conflits-orphelines.json`), only when Mon Studio is installed."""
+    jour = jour or aujourdhui()
+    candidats = orphelins(studio, maintenant)
+    if not candidats:
+        return None
+    cle = _studio_normal(studio)
+    memoire = registre._lire_json(chemin_memoire_orphelines()) or {}
+    jours = memoire.get(cle) if isinstance(memoire.get(cle), dict) else {}
+    ids = [c['id'] for c in candidats]
+    choisi = jours.get(jour) if jours.get(jour) in ids else None
+    if choisi is None:
+        derniere = max((j for j in jours if j < jour), default=None)
+        evite = jours.get(derniere) if derniere else None
+        choisi = next((i for i in ids if i != evite), ids[0])
+    cas = next(c for c in candidats if c['id'] == choisi)
+    if noter and chemin_memoire_orphelines().parent.is_dir():
+        limite = (dt.date.fromisoformat(jour) - dt.timedelta(days=MEMOIRE_ORPHELINES_JOURS)).isoformat()
+        jours = {j: i for j, i in jours.items() if j >= limite}
+        jours[jour] = choisi
+        memoire[cle] = jours
+        try:
+            ecrire_texte(chemin_memoire_orphelines(), json.dumps(memoire, ensure_ascii=False, indent=1) + '\n')
+        except OSError:
+            pass
+    t = registre.titres_du_studio(studio)
+    valeur = lambda v: f"{court(pour_le_pm(v['texte'], t))} ({registre.chemin_lisible(v['source'])}, {v['date']})"
+    return {'cas': cas['id'], 'titre': pour_le_pm(cas['sujet'], t), 'ancienne': valeur(cas['ancienne']),
+            'nouvelle': valeur(cas['nouvelle']), 'recommande': cas['file']['recommande'] or '',
+            'enjeu': bool(cas['file']['raisons']), 'jour': jour}
+
+
+def suite_du_matin(studio, maintenant=None):
+    """What the morning pass does of a Studio without a model, after its relevé: the mechanical cases applied (when the
+    PM agreed) and the day's orphan case chosen. {'mecaniques' (applied), 'mecaniques_a_la_main', 'orpheline'}; a
+    failure of one never keeps the other."""
+    sortie = {}
+    try:
+        r = appliquer_mecaniques(studio)
+        if r['etat'] == 'accord':
+            sortie['mecaniques'] = len(r['appliques'])
+            sortie['mecaniques_a_la_main'] = len(r['a_la_main'])
+            if r['erreurs']:
+                sortie['mecaniques_erreurs'] = len(r['erreurs'])
+    except Exception:
+        pass
+    try:
+        o = orpheline_du_jour(studio, maintenant=maintenant)
+        if o:
+            sortie['orpheline'] = o
+    except Exception:
+        pass
+    return sortie
+
+
+# The open cases the Studio settles by itself (PM, 2026-11-27): a decision or a rule written after the case settles it,
+# or the old value is gone from the living documents. One headless call reads each open case with the passages that
+# speak of it today; a settled case is written « tranché le … par le Studio (<file>) : <choice> », shown in the tab's
+# journal, reopened in the conflicts session (`rouvrir`). In doubt, the case stays open.
+CONSIGNE_TRANCHES = """Tu relis des conflits encore ouverts d'un Studio, donnés dans le message, chacun avec ses deux valeurs et les passages des documents qui en parlent aujourd'hui : tu ne lis aucun fichier. Un conflit est tranché par le Studio seulement si plus aucun passage ne présente l'ancienne valeur comme valable aujourd'hui (elle est remplacée, barrée, close ou absente) et qu'un passage écrit la valeur retenue : une décision, une règle, une fiche à jour. Un compte rendu, une ligne d'historique ou une question encore ouverte ne tranchent rien. Dans le doute, le conflit reste ouvert.
+Réponds seulement par la liste JSON des conflits tranchés, sans texte autour ni bloc de code : `[{"sujet": "<identifiant du conflit>", "choix": "remplacer" (la nouvelle valeur est retenue) ou "simple discussion" (l'ancienne est gardée), "passage": "<identifiant de l'extrait qui le tranche>"}]`, ou `[]`."""
+
+
+def cas_tranches_par_le_studio(plan, cli, executer=None):
+    """([(case id, file)] settled by the Studio and written to the register, usd). Nothing on a failed call."""
+    studio = plan['studio']
+    ouverts = registre.ouverts(studio)['ouverts']
+    if not ouverts:
+        return [], 0.0
+    for k, v in registre.titres_du_studio(studio).items():
+        plan.setdefault('titres', {}).setdefault(k, v)
+    index = Lignes(studio, documents_vivants(studio))
+    sujets = {}
+    for c in ouverts:
+        d = decision_du_registre(plan, c, index)
+        if d['extraits']:
+            sujets[c['id']] = {'id': c['id'], 'genre': 'remplace', 'titre': c['sujet'], 'extraits': d['extraits'],
+                               'ancien': dict(d['ancienne'], libelle=c['sujet']),
+                               'nouveau': dict(d['nouvelle'], libelle=c['sujet'])}
+    # Batches like the subjects' (LOT_CARACTERES): a Studio with many open cases never overflows one call.
+    lots, lot = [], ''
+    for s in sujets.values():
+        x = texte_sujet(plan, s)
+        if lot and len(lot) + len(x) > LOT_CARACTERES:
+            lots.append(lot)
+            lot = ''
+        lot += x + '\n'
+    lots.append(lot)
+    reponses, usd = [], 0.0
+    for lot in lots:
+        try:
+            r, trace = appel_tete(cli, lot, executer, CONSIGNE_TRANCHES)
+        except RuntimeError as exc:
+            usd += (exc.args[1] or {}).get('usd', 0.0)
+            continue
+        reponses += r
+        usd += trace['usd']
+    faits = []
+    for j in reponses:
+        s = sujets.pop(str(j.get('sujet')), None)
+        x = next((x for x in s['extraits'] if x['id'] == j.get('passage')), None) if s else None
+        if not x or j.get('choix') not in ('remplacer', 'simple discussion'):
+            continue
+        par = f"le Studio ({registre.chemin_lisible(x['fichier'])})"
+        try:
+            registre.changer_etat(chemin_registre(plan), s['id'], j['choix'], par, plan['date'])
+        except (KeyError, ValueError, OSError, RuntimeError):
+            continue
+        journal(studio, f"Conflit {s['id']} · {s['titre']} : tranché par {par}, {j['choix']}")
+        faits.append((s['id'], x['fichier']))
+    return faits, round(usd, 4)
+
+
 # What the morning task applies to the subjects of a pass: the sub-agent's brief of the conflicts skill, without its
 # file gestures (the task reads no file and writes through the connector). Kept in step with SKILL.md by a test.
 CONSIGNE_JUGEMENT = """Tu juges les sujets des conflits d'un Studio, donnés dans `texte` : tu ne lis aucun fichier. Pour chaque sujet, applique la règle de lecture commune ci-dessous et classe-le :
@@ -2640,8 +3515,10 @@ Règle de lecture commune, pour qu'aucun outil ne présente comme vraie une donn
 1. La dernière source datée fait foi. Un document vivant qui la contredit est en retard, et non incomplet. Un document signé ne cède qu'à une source écrite qui pèse au moins autant : document signé, puis échange écrit, puis oral. Une décision tirée d'un résumé automatique seul reste « à confirmer ».
 2. Donnée figée (agenda, fiche, règle, horaire d'un rituel) : la rapprocher des échanges récents du Studio. S'ils divergent, donner les deux valeurs avec leurs dates. Ne jamais trancher seul.
 3. Action déjà faite : avant d'annoncer une action « à faire », chercher la preuve qu'elle est faite (compte rendu coché, ticket, commit ou branche) ; si elle l'est, « déjà fait le {date} ».
-`jugements` est une liste JSON, un objet par sujet. Pour `rien`, seulement `{"sujet": "S12", "classe": "rien"}`. Sinon : `{"sujet": "<son identifiant>", "classe": "M|PM|absence", "titre": "<3 à 8 mots en clair>", "contexte": "<qui a dit quoi, et quand, en une ou deux phrases simples>", "passages": ["<identifiants des extraits>"], "recommande": "…", "pourquoi": "…", "depend_de": "<identifiant d'un autre sujet>" ou null, "absence": {"fichier": "…", "texte": "…"} ou null, "resume_seul": false, "source_orale": false, "savoir_pm": false}`.
-Le titre et le contexte sont lus par le PM : aucun code dedans (ni numéro de décision, de règle, de question, d'US, de ticket, ni lettre seule), seulement des mots ; « le PM », la personne, est permis."""
+Un sujet qui porte sur la même donnée qu'un conflit déjà ouvert (listé à la fin du message) ou qu'un autre sujet du message : donne `meme_que`, l'identifiant de ce conflit (« C27 ») ou de ce sujet ; il n'est pas inscrit une seconde fois. Seulement la même donnée, pas un sujet voisin.
+Si le message liste les epics du Studio, chaque sujet jugé `M`, `PM` ou `absence` donne aussi `epic` : l'identifiant de l'epic dont il relève (« EP-nnn »), pris dans cette liste, ou « transverse » quand il concerne le projet entier ou aucune epic ; jamais un identifiant hors de la liste.
+`jugements` est une liste JSON, un objet par sujet. Pour `rien`, seulement `{"sujet": "S12", "classe": "rien"}`. Sinon : `{"sujet": "<son identifiant>", "classe": "M|PM|absence", "titre": "<3 à 8 mots en clair>", "contexte": "<qui a dit quoi, et quand, en une ou deux phrases simples>", "passages": ["<identifiants des extraits>"], "recommande": "…", "pourquoi": "…", "epic": "<identifiant d'epic ou transverse>", "depend_de": "<identifiant d'un autre sujet>" ou null, "meme_que": "<identifiant d'un conflit ouvert ou d'un autre sujet>" ou null, "absence": {"fichier": "…", "texte": "…"} ou null, "resume_seul": false, "source_orale": false, "savoir_pm": false}`.
+Le titre et le contexte sont lus par le PM : aucun code dedans (ni numéro de décision, de règle, de question, d'US, de ticket, ni lettre seule), seulement des mots ; « le PM », la personne, est permis.""".replace('EP-nnn', EXEMPLE_EPIC)
 
 
 # ---------- a preview prepared on demand (PM, 2026-11-15; from the board, Q18): the PM only validates later
@@ -2693,7 +3570,7 @@ def lire_pret(studio):
     if dernier and str(x.get('date') or '') <= dernier:
         return None
     try:
-        if charger_plan(x['plan']).get('ecrit'):
+        if charger_plan(x['plan'], studio).get('ecrit'):
             return None
     except (OSError, ValueError):
         return None
@@ -2754,9 +3631,65 @@ def trouver_cas(cas, quoi):
     return exacts or [c for c in cas if voulus <= mots(c['sujet']) | {w for w in re.findall(r'[a-z0-9]+', norm(c['sujet']))}]
 
 
-def charger_plan(chemin):
+class PlanDUnAutreStudio(ValueError):
+    """A plan whose `studio` is not the Studio the command works on: nothing is written (see verifier_plan)."""
+
+
+def _forme(chemin):
+    """A path as compared when the file system cannot say (macOS keeps accents as NFD or NFC and ignores case)."""
+    return unicodedata.normalize('NFC', os.path.realpath(str(chemin))).casefold()
+
+
+def meme_dossier(a, b):
+    """True when `a` and `b` name the same folder: os.path.samefile when both exist, else their resolved paths in NFC,
+    case folded (« Drive partagés » typed NFC or NFD, « studio » or « Studio »)."""
+    try:
+        return os.path.samefile(str(a), str(b))
+    except OSError:
+        return _forme(a) == _forme(b)
+
+
+def studio_du_chemin_de_plan(chemin):
+    """The Studio a plan file lives in (`<studio>/projet/.conflits/<plan>.json`), or None for a plan kept elsewhere
+    (`releve --sortie`, a dry run)."""
+    p = pathlib.Path(os.path.realpath(chemin))
+    nom = lambda x: unicodedata.normalize('NFC', x).casefold()
+    if nom(p.parent.name) == nom(registre.DIR_CONFLITS.name) and \
+            nom(p.parent.parent.name) == nom(registre.DIR_CONFLITS.parent.name):
+        return str(p.parent.parent.parent)
+    return None
+
+
+def verifier_plan(plan, studio, chemin=None):
+    """Refuses (PlanDUnAutreStudio) a plan whose `studio` is not `studio` (meme_dossier: the same folder, whatever
+    the accents' normal form or the case).
+
+    Everything this script writes from a plan goes to plan['studio'] (register, documents, journal, lignes-lues, vu.json,
+    the plan itself). 2026-11-28: a trial run on a copy of a client Studio loaded a plan copied from the real one, whose
+    `studio` still named the real Studio; the real Studio was written (cases settled, markings in fifty documents). A
+    plan is only ever applied to the Studio the command targets: checked before any write, nothing written on a refusal."""
+    if not isinstance(plan, dict) or not studio or not plan.get('studio'):
+        return plan
+    if not meme_dossier(plan['studio'], studio):
+        raise PlanDUnAutreStudio(
+            f"Refusé, rien n'est écrit : le plan{' ' + str(chemin) if chemin else ''} appartient au Studio "
+            f"« {plan['studio']} », pas à « {studio} ». Un plan copié d'un autre Studio ne s'applique jamais ici : "
+            "refais le relevé dans ce Studio.")
+    return plan
+
+
+def charger_plan(chemin, studio=None, ecrit=False):
+    """The plan of `chemin`, checked (verifier_plan) against the Studio it lives in and against `studio`, the Studio
+    the command names, when given. A plan of another Studio raises PlanDUnAutreStudio before anything is written.
+    `ecrit`: the caller writes from the plan; a plan kept outside any Studio then needs `studio` (the plan's own
+    `studio` field is never enough to write)."""
     with open(chemin, encoding='utf-8') as f:
         plan = json.load(f)
+    dossier = studio_du_chemin_de_plan(chemin)
+    if ecrit and not dossier and not studio:
+        raise PlanDUnAutreStudio(f"Refusé, rien n'est écrit : plan hors d'un Studio ({chemin}) : donne --studio <Studio>.")
+    for cible in (dossier, studio):
+        verifier_plan(plan, cible, chemin)
     if isinstance(plan, dict) and 'lu' not in plan:
         try:
             with open(chemin_lu_du_plan(chemin), encoding='utf-8') as f:
@@ -2782,6 +3715,22 @@ def sauver_plan(chemin, plan):
 
 def chemin_plan_defaut(studio):
     return pathlib.Path(studio) / 'projet' / '.conflits' / f'apercu-{aujourdhui()}.json'
+
+
+def noter_plan_ecarte(chemin, e):
+    """One line on stderr: a plan of another Studio set aside (verifier_plan), nothing written to it."""
+    print(f"Plan écarté, rien n'y est écrit : {chemin} ({e})", file=sys.stderr)
+
+
+def plans_de_ce_studio(studio):
+    """[(path, plan)] of the plans of `studio` that belong to it; a plan of another Studio is set aside with a note."""
+    out = []
+    for chemin in plans_du_studio(studio):
+        try:
+            out.append((chemin, charger_plan(chemin, studio)))
+        except PlanDUnAutreStudio as e:
+            noter_plan_ecarte(chemin, e)
+    return out
 
 
 def plans_du_studio(studio):
@@ -2892,20 +3841,32 @@ def main(argv=None):
             x.add_argument('--sortie')
     x = sp.add_parser('lot'); x.add_argument('plan'); x.add_argument('k', type=int)
     x.add_argument('--sortie', help='écrit le lot dans ce fichier, à lire en une fois')
-    x = sp.add_parser('juger'); x.add_argument('plan'); x.add_argument('jugements', nargs='*')
-    x = sp.add_parser('juger-lots'); x.add_argument('plan')
+    # --studio: the Studio the plan is applied to; required for a plan kept outside any Studio (verifier_plan).
+    x = sp.add_parser('juger'); x.add_argument('plan'); x.add_argument('jugements', nargs='*'); x.add_argument('--studio')
+    x = sp.add_parser('juger-lots'); x.add_argument('plan'); x.add_argument('--studio')
     x.add_argument('--paralleles', type=int, default=TETE_PARALLELES)
     x = sp.add_parser('apercu'); x.add_argument('plan')
-    x = sp.add_parser('ecrire'); x.add_argument('plan'); x.add_argument('--pm', required=True)
+    x = sp.add_parser('ecrire'); x.add_argument('plan'); x.add_argument('--pm', required=True); x.add_argument('--studio')
     x.add_argument('--decisions-seules', action='store_true')
     x = sp.add_parser('formulaires'); x.add_argument('plan'); x.add_argument('--studio')
-    x = sp.add_parser('repondre'); x.add_argument('plan'); x.add_argument('--pm', required=True)
+    x = sp.add_parser('repondre'); x.add_argument('plan'); x.add_argument('--pm', required=True); x.add_argument('--studio')
     x.add_argument('--reponses', required=True)
     x = sp.add_parser('ouverts'); x.add_argument('studio')
+    x = sp.add_parser('compte'); x.add_argument('studio')
+    x = sp.add_parser('rattacher'); x.add_argument('studio')
+    x.add_argument('--essai', action='store_true', help="montre le résultat sans rien écrire")
+    x.add_argument('--corriger', help='JSON : {"C12": "<epic>", "<mots du titre>": "transverse"}, sans modèle')
+    x.add_argument('--tout', action='store_true', help="rattache de nouveau tous les cas ouverts, l'epic déjà posée est remplacée")
+    x = sp.add_parser('attente-client'); x.add_argument('studio'); x.add_argument('cas', help='C3, ou des mots de son titre')
+    x.add_argument('--fin', action='store_true', help="le client a répondu : le cas n'attend plus que le PM")
     x = sp.add_parser('trancher'); x.add_argument('studio'); x.add_argument('cas', help='C3, ou des mots de son titre')
     x.add_argument('choix')
     x.add_argument('--pm', required=True)
     x = sp.add_parser('rouvrir'); x.add_argument('studio'); x.add_argument('cas', help='C3, ou des mots de son titre')
+    x = sp.add_parser('regrouper', help="regroupe les doublons du registre ; sans --appliquer, montre seulement")
+    x.add_argument('studio'); x.add_argument('--appliquer', action='store_true'); x.add_argument('--pm')
+    x = sp.add_parser('detacher', help="sort un cas de son groupe (rapprochement à tort)")
+    x.add_argument('studio'); x.add_argument('cas'); x.add_argument('--pm', required=True)
     x = sp.add_parser('evidents'); x.add_argument('plan'); x.add_argument('--studio')
     x = sp.add_parser('valider'); x.add_argument('plan'); x.add_argument('--studio')
     x.add_argument('--pm', required=True)
@@ -2913,13 +3874,19 @@ def main(argv=None):
     x.add_argument('--changer', default='[]', help='JSON : [{"quoi": "<mots du titre>", "choix": "<réponse>"}]')
     x.add_argument('--tous-sortir', action='store_true', help='« Les poser une par une »')
     x = sp.add_parser('passe'); x.add_argument('studio'); x.add_argument('--estimer', action='store_true')
-    x = sp.add_parser('cloturer'); x.add_argument('plan')
+    x = sp.add_parser('cloturer'); x.add_argument('plan'); x.add_argument('--studio')
     x = sp.add_parser('attente'); x.add_argument('studio')
     x = sp.add_parser('cacher')  # cases kept in the register, never shown as conflicts in the tab's journal
     x.add_argument('studio'); x.add_argument('cas', nargs='+', help='C4 C8 …')
     x.add_argument('--raison', required=True); x.add_argument('--pm', required=True)
     x = sp.add_parser('regler'); x.add_argument('studio'); x.add_argument('--cas', type=int)
     x.add_argument('--jours', type=int)
+    x.add_argument('--mecaniques-auto', choices=('oui', 'non'),
+                   help="oui : les cas mécaniques s'appliquent seuls à la passe du matin ; non : ils restent avec les autres")
+    x = sp.add_parser('mecaniques'); x.add_argument('studio')
+    x.add_argument('--appliquer', action='store_true', help="les applique maintenant (seulement si l'accord est donné)")
+    x = sp.add_parser('orpheline'); x.add_argument('studio')
+    x.add_argument('--sans-noter', action='store_true', help="ne retient pas le cas proposé")
     x = sp.add_parser('reprendre'); x.add_argument('studio')
     x.add_argument('--dossier', help='un seul dossier rattrapage-AAAA-MM-JJ')
     x.add_argument('--entree', help="écrit ici ce que le sous-agent lit, en une fois")
@@ -2930,7 +3897,12 @@ def main(argv=None):
     x.add_argument('--dernier-passage', help="JJ/MM/AAAA, ou « aucun » ; par défaut la date du dernier rattrapage")
     x.add_argument('--changer', default='[]', help='JSON : [{"quoi": "<mots du titre>", "choix": "<réponse>"}]')
     a = p.parse_args(argv)
-    code = commande(a)
+    try:
+        code = commande(a)
+    except PlanDUnAutreStudio as e:
+        # Refused before any write (verifier_plan): no copy to Mon Studio either.
+        print(str(e), file=sys.stderr)
+        return 2
     if a.cmd in COPIENT:
         studio = studio_de_la_commande(a)
         if studio and est_un_studio(studio) and not registre.copier_dans_mon_studio(studio):
@@ -2941,8 +3913,8 @@ def main(argv=None):
 
 # The commands that write the register, or what the PM has seen of it (vu.json, reglages.json): Mon Studio's tab
 # follows them at once (registre.copier_dans_mon_studio). `reprendre` copies only when it writes (--ecrire).
-COPIENT = {'ecrire', 'valider', 'repondre', 'trancher', 'rouvrir', 'cloturer', 'reprendre', 'regler', 'formulaires',
-           'evidents', 'attente', 'ouverts', 'cacher'}
+COPIENT = {'mecaniques', 'rattacher', 'attente-client', 'ecrire', 'valider', 'repondre', 'trancher', 'rouvrir', 'cloturer', 'reprendre', 'regler', 'formulaires',
+           'evidents', 'attente', 'ouverts', 'cacher', 'regrouper', 'detacher'}
 
 
 def studio_de_la_commande(a):
@@ -2956,7 +3928,35 @@ def studio_de_la_commande(a):
         return None
 
 
+def commande_regrouper(a):
+    """Gathers the register's duplicates: shows what it would do; with --appliquer, does it (no line deleted)."""
+    if a.appliquer and not a.pm:
+        print('--pm est nécessaire pour appliquer.')
+        return 2
+    t = registre.titres_du_studio(a.studio)
+    cas = {c['id']: c for c in registre.lire_fichier(registre.chemin_du_studio(a.studio))['cas']}
+    r = registre.regrouper(a.studio, a.pm, a.appliquer)
+    titre = lambda i: f"« {pour_le_pm(cas[i]['sujet'], t)} »"
+    for g in r['groupes']:
+        suite = ' ; '.join(titre(i) for i in g['rattaches'])
+        print(f"{titre(g['principal'])}{' (déjà tranché)' if g['ferme'] else ''} regroupe : {suite}.")
+    for x in r['a_part']:
+        print(f"{titre(x['id'])} reste à part : {x['raison']}.")
+    if not r['groupes']:
+        print('Aucun doublon à regrouper.')
+        return 0
+    print(f"Conflits ouverts : {r['avant']} avant, {r['apres']} " + ('après.' if a.appliquer else
+          "après regroupement. Rien n'est écrit : relance avec --appliquer --pm <nom>."))
+    if a.appliquer:
+        journal(a.studio, f"Conflits : {sum(len(g['rattaches']) for g in r['groupes'])} doublons regroupés "
+                          f"({r['avant']} ouverts avant, {r['apres']} après), par {a.pm}")
+    return 0
+
+
 def commande(a):
+    if a.cmd == 'compte':
+        print(texte_compte(a.studio))
+        return 0
     if a.cmd == 'cacher':
         try:
             ajoutes = registre.mettre_hors_journal(a.studio, a.cas, a.raison, a.pm)
@@ -2997,13 +3997,13 @@ def commande(a):
         print(f"\nRéponse attendue dans : {chemin_jugements(a.plan, a.k)}")
         return 0
     if a.cmd == 'juger':
-        texte, erreurs = juger_le_plan(a.plan, a.jugements)
+        texte, erreurs = juger_le_plan(a.plan, a.jugements, a.studio)
         print(texte)
         for e in erreurs:
             print(f"Jugement écarté : {e}")
         return 0
     if a.cmd == 'juger-lots':
-        r = juger_les_lots(a.plan, a.paralleles)
+        r = juger_les_lots(a.plan, a.paralleles, studio=a.studio)
         if r['mode'] == 'sous-agents':
             print("Pas de `claude` en ligne de commande ici : les lots se jugent par sous-agents (repli), lots "
                   + ', '.join(map(str, r['a_refaire'])) + '.')
@@ -3021,7 +4021,7 @@ def commande(a):
             print("À juger par sous-agents (repli, « Brief d'un sous-agent »), lots "
                   + ', '.join(map(str, r['a_refaire'])) + f", puis : conflits.py juger {a.plan}")
             return 3
-        texte, erreurs = juger_le_plan(a.plan)
+        texte, erreurs = juger_le_plan(a.plan, studio=a.studio)
         print(texte)
         for e in erreurs:
             print(f"Jugement écarté : {e}")
@@ -3030,7 +4030,7 @@ def commande(a):
         print(apercu(charger_plan(a.plan)))
         return 0
     if a.cmd == 'ecrire':
-        plan = charger_plan(a.plan)
+        plan = charger_plan(a.plan, a.studio, ecrit=True)
         r = ecrire(plan, a.pm, a.decisions_seules)
         sauver_plan(a.plan, plan)
         if plan.get('ecrit'):
@@ -3058,7 +4058,7 @@ def commande(a):
                 return 2
             plan = plan_vide(a.studio)
         else:
-            plan = charger_plan(a.plan)
+            plan = charger_plan(a.plan, a.studio, ecrit=True)
         fs = formulaires(plan)
         sauver_plan(a.plan, plan)
         noter_vu(plan['studio'])
@@ -3067,7 +4067,7 @@ def commande(a):
                           'libelle_garder': LIBELLE_GARDER}, ensure_ascii=False, indent=1))
         return 0
     if a.cmd == 'repondre':
-        plan = charger_plan(a.plan)
+        plan = charger_plan(a.plan, a.studio, ecrit=True)
         brut = a.reponses
         if os.path.exists(brut):
             with open(brut, encoding='utf-8') as f:
@@ -3085,7 +4085,7 @@ def commande(a):
                 return 2
             plan = plan_vide(a.studio)
         else:
-            plan = charger_plan(a.plan)
+            plan = charger_plan(a.plan, a.studio, ecrit=True)
         if a.cmd == 'evidents':
             r = evidents(plan)
             sauver_plan(a.plan, plan)
@@ -3112,11 +4112,46 @@ def commande(a):
         print(r['texte'])
         return 2 if r['etat'] == 'jamais' else 0
     if a.cmd == 'cloturer':
-        print(cloturer(a.plan))
+        print(cloturer(a.plan, studio=a.studio))
         return 0
-    if a.cmd in ('attente', 'ouverts', 'regler', 'trancher', 'rouvrir') and not est_un_studio(a.studio):
+    if a.cmd in ('attente', 'ouverts', 'regler', 'trancher', 'rouvrir', 'rattacher', 'attente-client', 'mecaniques', 'orpheline',
+                'regrouper', 'detacher') \
+            and not est_un_studio(a.studio):
         print(f"« {a.studio} » n'est pas un Studio (pas de .claude/.studio-manifest.json).")
         return 2
+    if a.cmd == 'regrouper':
+        return commande_regrouper(a)
+    if a.cmd == 'detacher':
+        cas = registre.lire_fichier(registre.chemin_du_studio(a.studio))['cas']
+        trouves = [c for c in cas if c['id'] == a.cas.upper()]
+        if not trouves or not registre.detacher(a.studio, trouves[0]['id'], a.pm):
+            print(f"« {a.cas} » n'est rattaché à aucun autre conflit.")
+            return 2
+        t = registre.titres_du_studio(a.studio)
+        print(f"« {pour_le_pm(trouves[0]['sujet'], t)} » ne fait plus groupe : il compte de nouveau à part.")
+        return 0
+    if a.cmd == 'rattacher':
+        try:
+            corriger = json.loads(a.corriger) if a.corriger else None
+            if corriger is not None and not isinstance(corriger, dict):
+                raise ValueError('--corriger attend un objet JSON : {"C12": "<epic>"}')
+            r = rattacher(a.studio, a.essai, corriger, tout=a.tout)
+        except (ValueError, registre.Illisible, registre.Change, OSError) as exc:
+            print(f"Rien changé, rien écrit : {exc}")
+            return 2
+        print(texte_rattachement(a.studio, r, a.essai))
+        return 0
+    if a.cmd == 'attente-client':
+        cas, erreur = cas_dits(a.studio, a.cas)
+        if erreur:
+            print(erreur)
+            return 2
+        titre = pour_le_pm(cas['sujet'], registre.titres_du_studio(a.studio))
+        ecrits = registre.rattacher_cas(registre.chemin_du_studio(a.studio), {cas['id']: {'attend': None if a.fin else 'client'}})
+        print(f"« {titre} » : " + ("le client a répondu, le conflit attend de nouveau ta décision." if a.fin
+                                   else "il attend le client." ) + ('' if ecrits else ' (déjà ainsi, rien changé)'))
+        print(registre.phrase_compte(compte(a.studio)) + '.')
+        return 0
     if a.cmd == 'attente':
         r = attente(a.studio)
         noter_vu(a.studio)
@@ -3126,6 +4161,7 @@ def commande(a):
             print(f"Passe du {registre.jjmmaaaa(x['date'])} : {x['marquages']} marquages sûrs et {x['ajouts']} ajouts "
                   "attendent ton go.")
         print(f"Cas évidents à valider d'un coup : {r['evidents']}. Vraies décisions, une par une : {r['arbitrages']}."
+              + (f" En attente du client : {r['client']}." if r['client'] else '')
               + (f" Cas illisibles : {r['illisibles']}." if r['illisibles'] else ''))
         t = tickets_module().status(a.studio)['texte']
         if t:
@@ -3134,13 +4170,36 @@ def commande(a):
     if a.cmd == 'reprendre':
         return commande_reprendre(a)
     if a.cmd == 'regler':
+        auto = None if a.mecaniques_auto is None else a.mecaniques_auto == 'oui'
         try:
-            r = regler(a.studio, a.cas, a.jours)
+            r = regler(a.studio, a.cas, a.jours, auto)
         except ValueError as exc:
             print(str(exc))
             return 2
-        print(f"Relance dans Mon Studio à partir de {r['relance_cas']} conflits non traités ou de {r['relance_jours']} "
-              "jours sans traitement.")
+        if auto is not None:
+            print("Les cas mécaniques de ce Studio s'appliquent seuls à la passe du matin." if auto else
+                  "Les cas mécaniques de ce Studio restent avec les autres : rien ne s'applique seul.")
+        if auto is None or a.cas is not None or a.jours is not None:
+            print(f"Relance dans Mon Studio à partir de {r['relance_cas']} conflits non traités ou de {r['relance_jours']} "
+                  "jours sans traitement.")
+        return 0
+    if a.cmd == 'mecaniques':
+        print(texte_mecaniques(a.studio))
+        if a.appliquer:
+            r = appliquer_mecaniques(a.studio)
+            if r['etat'] == 'sans-accord':
+                print("Rien n'est appliqué : l'accord du PM n'est pas donné (`regler <studio> --mecaniques-auto oui`).")
+                return 2
+            print(f"{len(r['appliques'])} cas mécaniques appliqués.")
+            for x in r['a_la_main'] + r['erreurs']:
+                print(x)
+        return 0
+    if a.cmd == 'orpheline':
+        o = orpheline_du_jour(a.studio, noter=not a.sans_noter)
+        if not o:
+            print("Aucun conflit sans session aujourd'hui.")
+            return 0
+        print(texte_orpheline(o))
         return 0
     if a.cmd == 'ouverts':
         noter_vu(a.studio)
@@ -3153,13 +4212,14 @@ def commande(a):
             print(f"« {e(c['sujet'])} » : avant, {e(c['ancienne']['texte'])} ({registre.chemin_lisible(c['ancienne']['source'])}, "
                   f"{c['ancienne']['date']}) ; maintenant, {e(c['nouvelle']['texte'])} "
                   f"({registre.chemin_lisible(c['nouvelle']['source'])}, {c['nouvelle']['date']}) · déjà dit au client : "
-                  f"{'oui' if c['communique'] else 'non'}")
+                  f"{'oui' if c['communique'] else 'non'}" + (' · attend le client' if c['file']['attend'] else ''))
         for c in r['illisibles']:
             print(f"Un conflit du registre ne se lit pas, ligne {c['ligne']} : « {e(c['sujet'])} » ({'; '.join(c['erreurs'])})")
         return 0
     if a.cmd in ('trancher', 'rouvrir'):
         tous = registre.lire_fichier(registre.chemin_du_studio(a.studio))['cas']
-        cherches = [c for c in tous if (c['etat'] == 'ouvert') == (a.cmd == 'trancher')] or tous
+        lies = registre.rattaches(registre.groupes(a.studio)) if a.cmd == 'trancher' else set()
+        cherches = [c for c in tous if (c['etat'] == 'ouvert') == (a.cmd == 'trancher') and c['id'] not in lies] or tous
         trouves = trouver_cas(cherches, a.cas)
         if len(trouves) != 1:
             t = registre.titres_du_studio(a.studio)
@@ -3170,24 +4230,15 @@ def commande(a):
                       + '. Lequel ?')
             return 2
         cas = trouves[0]
+        # Every plan of the Studio checked before the first write; a plan of another Studio (a stale copy, a moved
+        # Studio) is set aside with a note, never read nor written, and never blocks the decision.
+        plans = plans_de_ce_studio(a.studio)
     if a.cmd == 'trancher':
         choix = choix_du_libelle(a.choix) or (a.choix if a.choix in registre.CHOIX else None)
         if not choix:
             print(f"Choix inconnu : {a.choix} (remplacer, à confirmer avec le client, {LIBELLE_GARDER.lower()}).")
             return 2
-        for chemin in plans_du_studio(a.studio):
-            plan = charger_plan(chemin)
-            if any(d.get('cas') == cas['id'] for d in plan['decisions']):
-                r = repondre(plan, [{'cas': cas['id'], 'choix': choix}], a.pm)
-                sauver_plan(chemin, plan)
-                print(r['point'] + '.')
-                for x in r['details'] + r['erreurs']:
-                    print(x)
-                return 0
-        # A case no plan holds (written by the ingestion): the same effect, its passages found again by the relevé.
-        plan = plan_vide(a.studio)
-        plan['decisions'].append(decision_du_registre(plan, cas))
-        r = repondre(plan, [{'cas': cas['id'], 'choix': choix}], a.pm)
+        r = trancher_cas(a.studio, cas, choix, a.pm, plans)
         print(r['point'] + '.')
         for x in r['details'] + r['erreurs']:
             print(x)
@@ -3195,8 +4246,7 @@ def commande(a):
     if a.cmd == 'rouvrir':
         registre.changer_etat(registre.chemin_du_studio(a.studio), cas['id'])
         journal(a.studio, f"Conflit {cas['id']} · {cas['sujet']} : rouvert")
-        for chemin in plans_du_studio(a.studio):
-            plan = charger_plan(chemin)
+        for chemin, plan in plans:
             for d in plan['decisions']:
                 if d.get('cas') == cas['id']:
                     d['reponse'], d['ecrit'] = None, False

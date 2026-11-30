@@ -556,6 +556,7 @@ def lire_sources(dossier, maintenant):
     vu = parc.lire_json(projet / '.conflits' / 'vu.json', None)
     reglages = parc.lire_json(projet / '.conflits' / 'reglages.json', None)
     hors_journal = parc.lire_json(projet / '.conflits' / 'hors-journal.json', None)
+    groupes = parc.lire_json(projet / '.conflits' / 'groupes.json', None)
     # The backlog's contradictions and decisions (/backlog:nettoyer), parsed, kept for the same reason.
     try:
         backlog = lire_backlog(dossier)
@@ -564,7 +565,8 @@ def lire_sources(dossier, maintenant):
     s = {'pm': pm, 'ingestion': bool(ing), 'ingestion_derniere': derniere, 'passages': sorted(passages, key=lambda n: n['ts']),
          'reglees': reglees, 'lu': maintenant, 'refus': refus, 'conflits': conflits,
          'conflits_vu': vu if isinstance(vu, dict) else None, 'conflits_reglages': reglages if isinstance(reglages, dict) else None,
-         'conflits_hors_journal': hors_journal if isinstance(hors_journal, dict) else None, 'backlog': backlog}
+         'conflits_hors_journal': hors_journal if isinstance(hors_journal, dict) else None,
+         'conflits_groupes': groupes if isinstance(groupes, dict) else None, 'backlog': backlog}
     if not refus:
         s['fichiers'] = textes_des_entrees(dossier, s['passages'], maintenant)
     return s
@@ -749,10 +751,11 @@ def session_conflits(dossier, metas):
     """The session « <Projet> · Conflits Studio » of this Studio, the most recent; one opened in the Studio first,
     archived ones last. None when there is none."""
     d = dossier_normal(dossier)
-    siennes = [m for m in metas or [] if m.get('id') and est_session_conflits(m.get('titre'), d)]
+    siennes = [m for m in metas or [] if m.get('id') and not m.get('archivee') and not m.get('tache')
+               and est_session_conflits(m.get('titre'), d)]
     if not siennes:
         return None
-    m = max(siennes, key=lambda m: (_dans(m.get('cwd'), d), not m.get('archivee'), m.get('activite') or 0))
+    m = max(siennes, key=lambda m: (_dans(m.get('cwd'), d), m.get('activite') or 0))
     return {'sessionId': m['id'], 'titre': m.get('titre') or titre_session_conflits(d)}
 
 
@@ -764,6 +767,21 @@ def activite_session_conflits(dossier, metas):
     d = dossier_normal(dossier)
     return max([m.get('activite') or 0 for m in metas or [] if m.get('id') and not m.get('archivee')
                 and est_session_conflits(m.get('titre'), d)], default=0)
+
+
+VUS_ONGLET = 'conflits-vus.json'      # {Studio folder: the largest case number shown in its « Conflits » tab}
+
+
+def noter_vus_onglet(dossier, n):
+    """The « Conflits » tab of `dossier` was shown with its cases up to number `n`: they are no longer new."""
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        return
+    d = dossier_normal(dossier)
+    vus = parc.lire_json(parc.INTERNE / VUS_ONGLET, {})
+    vus = vus if isinstance(vus, dict) else {}
+    if not isinstance(vus.get(d), int) or vus[d] < n:
+        vus[d] = n
+        parc.ecrire_atomique(parc.INTERNE / VUS_ONGLET, json.dumps(vus, ensure_ascii=False))
 
 
 def _vu_et_reglages(reg, d, instantane=None):
@@ -778,11 +796,18 @@ def _vu_et_reglages(reg, d, instantane=None):
         reglages = reglages if reglages is not None else gardee.get('conflits_reglages')
     n = (vu or {}).get('vu') if isinstance(vu, dict) else None
     n = n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+    # The « Conflits » tab shown to the PM counts as seen (2026-11-27): kept by the connector in Mon Studio.
+    vu_onglet = (parc.lire_json(parc.INTERNE / VUS_ONGLET, {}) or {}).get(d)
+    if isinstance(vu_onglet, int) and not isinstance(vu_onglet, bool):
+        n = max(n, vu_onglet)
     seuils = dict(getattr(reg, 'SEUILS', {'relance_cas': 10, 'relance_jours': 14}))
     for k in list(seuils):
         v = (reglages or {}).get(k) if isinstance(reglages, dict) else None
         if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 365:
             seuils[k] = v
+    # The PM's agreement to apply the mechanical cases alone rides with the settings (registre.etat_du_registre reads it).
+    if isinstance(reglages, dict) and isinstance(reglages.get('mecaniques_auto'), bool):
+        seuils['mecaniques_auto'] = reglages['mecaniques_auto']
     return n, seuils
 
 
@@ -998,9 +1023,9 @@ def conflits_du_projet(dossier, metas=None, instantane=None, depuis_connecteur=F
     'en_cours' (pending board questions of the Studio's settling sessions: `questions` = the board lines of this Studio),
     'sessions_actives' (settling sessions active within a day) and 'backlog' ({'releve', 'contradictions', 'decisions'}
     from backlog/_contexte), whose decisions join 'journal' (« Tranché »). A failure of these costs only these fields."""
-    sortie = conflits_du_registre(dossier, metas, instantane, depuis_connecteur)
-    d = dossier_normal(dossier)
     maintenant = time.time() if maintenant is None else maintenant
+    sortie = conflits_du_registre(dossier, metas, instantane, depuis_connecteur, maintenant)
+    d = dossier_normal(dossier)
     sortie.update(en_cours=[], questions_session=[], sessions_actives=[], backlog=None, en_attente=[], repasse=None)
     try:
         if sortie.get('lu') and sortie.get('dernier_passage'):
@@ -1041,7 +1066,7 @@ def conflits_du_projet(dossier, metas=None, instantane=None, depuis_connecteur=F
     return sortie
 
 
-def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur=False):
+def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur=False, maintenant=None):
     """The conflicts tab: {'ouverts': [...], 'illisibles': n, 'session': {...} | None, 'titre_session', 'lu',
     'nouveaux' (open cases the PM has not been shown yet: the tab's dot), 'relance' and 'raison' (the reminder in
     « Ce qui t'attend »), 'a_traiter', 'jours', 'seuils'}.
@@ -1049,7 +1074,7 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     d = dossier_normal(dossier)
     sortie = {'ouverts': [], 'illisibles': 0, 'session': session_conflits(d, metas), 'titre_session':
               titre_session_conflits(d), 'commande': '/cockpit:conflits', 'lu': True, 'nouveaux': 0, 'relance': False,
-              'raison': '', 'a_traiter': {'evident': 0, 'arbitrage': 0}, 'jours': 0, 'dernier_passage': None,
+              'raison': '', 'a_traiter': {'evident': 0, 'arbitrage': 0}, 'pm': 0, 'client': 0, 'mecaniques': 0, 'accord': None, 'jours': 0, 'dernier_passage': None,
               'journal': [], 'tranches': 0, 'verification': None, 'premiere': None, 'relecture': None,
               'copie_le': None, 'en_retard': False}
     reg = _charger_registre()
@@ -1076,11 +1101,27 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     r = reg.lire(texte)
     sortie['illisibles'] = len(r['illisibles'])
     vu = 0
+    # The duplicates the PM's session gathered (projet/.conflits/groupes.json): a group counts once, by its main case.
+    groupes = {}
+    if hasattr(reg, 'groupes'):
+        try:
+            garde = ((lire_instantane() if instantane is None else instantane).get(d) or {}).get('conflits_groupes')
+            groupes = reg.groupes(d, garde)
+        except Exception:
+            groupes = {}
     if hasattr(reg, 'etat_du_registre'):
         vu, seuils = _vu_et_reglages(reg, d, instantane)
-        x = reg.etat_du_registre(texte, vu, seuils)
-        sortie.update({k: x[k] for k in ('nouveaux', 'relance', 'raison', 'a_traiter', 'jours', 'seuils')})
-    ouverts = [c for c in r['cas'] if c['etat'] == 'ouvert']
+        x = reg.etat_du_registre(texte, vu, seuils, groupes=groupes)
+        sortie.update({k: x[k] for k in ('nouveaux', 'relance', 'raison', 'a_traiter', 'jours', 'seuils', 'max_id',
+                                         'pm', 'client', 'mecaniques', 'accord') if k in x})
+    # What the tab lists and counts is what waits for the PM himself (« Attend : client » cases wait for the client,
+    # counted apart): the same number as `conflits.py compte`, from registre.etat_du_registre.
+    ouverts = [c for c in r['cas'] if c['etat'] == 'ouvert' and not (c.get('file') or {}).get('attend')]
+    if hasattr(reg, 'repartir'):         # the mechanical cases are applied by the morning pass, not listed as decisions
+        parts = reg.repartir(r['cas'], sortie['accord'], groupes)
+        propres = {c['id'] for c in parts['pm']}
+        ouverts = [c for c in ouverts if c['id'] in propres]
+        sortie['mecaniques_titres'] = [c['sujet'] for c in parts['mecaniques']]
     titres = {}
     if ouverts and hasattr(reg, 'titres_du_studio'):
         try:
@@ -1120,7 +1161,7 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     sortie['verification'] = 'verifie' if sortie['dernier_passage'] else 'jamais'
     if sortie['dernier_passage']:
         try:
-            sortie['relecture'] = relecture_du_studio(d, sortie['dernier_passage'], instantane)
+            sortie['relecture'] = relecture_du_studio(d, sortie['dernier_passage'], instantane, maintenant)
         except Exception:
             sortie['relecture'] = None     # a failure costs only these words: the tab then gives the last pass's date
     if sortie['verification'] == 'jamais':
@@ -1130,8 +1171,8 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
         except Exception:
             sortie['premiere'] = None      # a failure costs only the first check's words, never the tab nor the board
         sortie['texte_premiere'] = texte_premiere(sortie)
-        if not sortie['session']:
-            sortie['session_studio'] = session_du_studio(d, metas)[0]
+    if not sortie['session']:
+        sortie['session_studio'] = session_du_studio(d, metas)[0]
     return sortie
 
 
@@ -1172,55 +1213,130 @@ def ingestion_recente(d, instantane=None, maintenant=None):
     return isinstance(derniere, (int, float)) and maintenant - derniere <= INGESTION_ACTIVE_S
 
 
+# A pass launched this long ago without its result died (the app quit, the Mac went to sleep): the tab says so.
+PASSE_INACHEVEE_S = 3 * 3600
+
+
+def _jours_ouvres(apres_iso, jusqu_a):
+    """The working days (Monday to Friday) after `apres_iso` up to the date `jusqu_a` included."""
+    try:
+        j = dt.date.fromisoformat(apres_iso) + dt.timedelta(days=1)
+    except ValueError:
+        return 0
+    n = 0
+    while j <= jusqu_a:
+        n += j.weekday() < 5
+        j += dt.timedelta(days=1)
+    return n
+
+
+def _passe_le_couvre(d):
+    """False when projets.json says the person is not PM of this Studio: the daily pass never re-reads it."""
+    pj = parc.lire_json(parc.SORTIE / 'projets.json', {})
+    for x in (pj.get('studios') or []) if isinstance(pj, dict) else []:
+        if isinstance(x, dict) and isinstance(x.get('dossier'), str) and dossier_normal(x['dossier']) == d:
+            return x.get('role') == 'pm'
+    return True
+
+
 def relecture_du_studio(d, dernier_passage, instantane=None, maintenant=None):
-    """{'etat', 'a_jour', 'le' (JJ/MM of the Monday pass, or ''), 'sujets', 'texte'} for a Studio checked once.
-    `etat`: 'rien' (re-read, nothing new), 'faite' (re-read and judged whole), 'remise' (subjects handed to the morning
-    task, not all judged), 'ingestion' (skipped: automatic ingestion active), 'trop' (over the morning point's ceiling),
-    'erreur', 'aucune' (no re-read since the last complete pass). `a_jour` only for 'rien' and 'faite'. `texte` is ''
-    for 'ingestion' and 'aucune': the tab never speaks of a Monday re-read that is no longer promised."""
-    passage = _jour_fr(_iso_du_passage(dernier_passage))
+    """{'etat', 'a_jour', 'le' (JJ/MM of the day's pass, or ''), 'sujets_relus', 'texte', 'jours_sans_passe',
+    'rattrapage'} for a Studio checked once.
+    `etat`: 'rien' (re-read, nothing new), 'faite' (re-read and judged whole), 'remise' (not all judged), 'ingestion'
+    (an older version's skip), 'trop' (over the morning's ceiling), 'erreur', 'manquee' (no pass of a working day: not
+    launched, not finished, or the Studio not re-read), 'aucune' (nothing to say). `a_jour` only for 'rien' and 'faite'
+    with no working day missed since. `jours_sans_passe`: the working days since the last complete pass that should
+    have had one (2026-11-27: a register stood still three days, then jumped, and the tab said nothing). `rattrapage`:
+    the Studio alone is over a morning's ceiling, only a full pass (cost said first) takes it.
+    Reads the older note too: 'ouverte' for 'jugee', 'sujets' for 'sujets_relus'."""
+    maintenant = time.time() if maintenant is None else maintenant
+    passage_iso = _iso_du_passage(dernier_passage)
+    passage = _jour_fr(passage_iso)
     semaine = parc.lire_json(parc.INTERNE / 'conflits-semaine.json', {})
     semaine = semaine if isinstance(semaine, dict) else {}
+    jour = str(semaine.get('jour') or '')[:10]
     le_iso = str(semaine.get('le') or '')[:10]
-    studios = semaine.get('studios') if isinstance(semaine.get('studios'), dict) else {}
-    x = studios.get(d) if isinstance(studios.get(d), dict) else None
-    # A complete pass made after that Monday replaces what the Monday said.
-    if x and not (le_iso and le_iso >= _iso_du_passage(dernier_passage)):
+    studios = semaine.get('studios') if isinstance(semaine.get('studios'), dict) else None
+    x = (studios or {}).get(d) if isinstance((studios or {}).get(d), dict) else None
+    # A complete pass made after that day replaces what the day said.
+    if x and not (le_iso and le_iso >= passage_iso):
         x = None
     le = _jour_fr(le_iso) if x else ''
-    n = x.get('sujets') if x and isinstance(x.get('sujets'), int) and not isinstance(x.get('sujets'), bool) else 0
+    n = next((v for v in ((x or {}).get('sujets_relus'), (x or {}).get('sujets'))
+              if isinstance(v, int) and not isinstance(v, bool)), 0)
     sujets = f"{n} sujet{'s' if n > 1 else ''} nouveau{'x' if n > 1 else ''}"
     dernier = f'Dernier passage complet : le {passage}.'
     etat = x.get('etat') if x else 'aucune'
+    bloque = bool(x and x.get('bloque') is True and etat == 'trop')
     # A pass the morning could not take (too large, failed) and a complete pass the same day: that pass came after it
     # (the morning judged nothing), the Studio is up to date (2026-11-24: the catch-up of two real Studios at 8h).
-    if etat in ('trop', 'erreur') and _iso_du_passage(dernier_passage) >= le_iso:
-        etat = 'faite'
-    if etat == 'ouverte':
-        etat = 'faite' if _iso_du_passage(dernier_passage) >= le_iso else 'remise'
+    if etat in ('trop', 'erreur') and passage_iso >= le_iso:
+        etat, bloque = 'faite', False
+    if etat in ('ouverte', 'jugee'):
+        etat = 'faite' if passage_iso >= le_iso else 'remise'
     if etat == 'rien':
         texte = f'Relu le {le} : rien de nouveau depuis le passage complet du {passage}.'
     elif etat == 'faite':
         texte = f'Relu le {le} : les nouveautés sont jugées.'
     elif etat == 'remise':
-        texte = f'Relecture du {le} pas finie : {sujets} remis au point du matin, pas tous jugés. {dernier}'
+        texte = f'Relecture du {le} pas finie : {sujets}, pas tous jugés ; le prochain matin reprend. {dernier}'
     elif etat == 'ingestion':
         texte = ''     # the Monday re-read is no longer promised (2026-11-17): the check moves into the ingestion
+    elif etat == 'trop' and bloque:
+        texte = (f"Relecture du {le} pas faite : {sujets}, plus qu'un matin ne relit pour ce seul Studio (0,5 % de la "
+                 f'semaine) ; une passe complète, coût annoncé avant, le remet à jour. {dernier}')
     elif etat == 'trop':
         texte = (f"Relecture du {le} pas faite : {sujets}, plus que ce qu'un point du matin relit. Rien de relu "
                  f'depuis. {dernier}')
     elif etat == 'erreur':
         texte = f"Relecture du {le} en échec : le Studio n'a pas pu être relu. {dernier}"
     else:
-        etat, texte = 'aucune', ''     # nothing re-read since the last complete pass: the tab says nothing of it
-    return {'etat': etat, 'a_jour': etat in ('rien', 'faite'), 'le': le, 'sujets': n, 'texte': texte}
+        etat, texte = 'aucune', ''
+    t = x.get('tranches') if x and etat in ('rien', 'faite', 'remise') else 0
+    if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+        texte += f" {t} conflit{'s' if t > 1 else ''} tranché{'s' if t > 1 else ''} par le Studio, dans le journal."
+    m = x.get('mecaniques') if x else 0
+    if isinstance(m, int) and not isinstance(m, bool) and m > 0:
+        texte += f" {m} cas mécanique{'s' if m > 1 else ''} appliqué{'s' if m > 1 else ''} seul{'s' if m > 1 else ''} dans {parc.nom_projet(d)}."
+        h = x.get('mecaniques_a_la_main')
+        if isinstance(h, int) and not isinstance(h, bool) and h > 0:
+            texte += f" {h} à finir à la main (une page ou un fichier que l'outil n'a pas pu écrire : introuvable, changé ou en cours d'écriture)."
+    # The working days without a complete pass (2026-11-27). Today counts once its pass ended, or died.
+    aujourdhui = dt.date.fromtimestamp(maintenant)
+    lance = instant(semaine.get('le')) if studios is None else None
+    mort = lance is not None and maintenant - lance > PASSE_INACHEVEE_S
+    fin = aujourdhui if jour == aujourdhui.isoformat() and (studios is not None or mort) else \
+        aujourdhui - dt.timedelta(days=1)
+    manques = _jours_ouvres(passage_iso, fin) if passage_iso and _passe_le_couvre(d) else 0
+    if manques:
+        ouvre = fin
+        while ouvre.weekday() >= 5:
+            ouvre -= dt.timedelta(days=1)
+        quand = (lambda t: time.strftime('%d/%m à %H:%M', time.localtime(t)))
+        raison = ''
+        if studios is None and jour and lance is not None:
+            raison = (f'La passe lancée le {quand(lance)} ne s\'est pas terminée.' if mort
+                      else f'Passe du jour en cours depuis le {quand(lance)}.')
+        elif jour < ouvre.isoformat():
+            raison = (f"Aucune passe lancée depuis le {_jour_fr(jour) or passage} : le point du matin ne tourne que "
+                      "si l'application est ouverte ; après 11 h, la prochaine session la lance.")
+        elif not (x and etat in ('remise', 'trop', 'erreur')):
+            raison = f'La passe du {_jour_fr(jour)} n\'a pas relu ce Studio.'
+        if raison:
+            etat, texte = 'manquee', f'{raison} {dernier}'
+        s = 's' if manques > 1 else ''
+        suite = ('' if bloque or etat == 'remise' else ' ; la passe en cours rattrape tout' if lance and not mort
+                 else ' ; le prochain matin rattrape tout')
+        texte += f" {manques} jour{s} ouvré{s} sans passe complète{suite}."
+    return {'etat': etat, 'a_jour': etat in ('rien', 'faite') and not manques, 'le': le, 'sujets_relus': n,
+            'texte': texte, 'jours_sans_passe': manques, 'rattrapage': bloque}
 
 
 # --- the first check of a Studio (PM, Q14, 2026-11-15) -------------------------------------------------------
 # Nothing at installation. A Studio whose register has no « Dernier passage » was never checked: for its PM, one line
 # in « Ce qui t'attend », with its cost, until he does it or closes it; the same action in the empty « Conflits » tab.
 # Its button opens « <Projet> · Conflits Studio », or, without it, the Studio's most recent session with
-# « /cockpit:conflits rattrapage » to paste, which creates it. One catch-up per project, once; then the Monday pass of the
+# « /cockpit:conflits-rattrapage » to paste, which creates it. One catch-up per project, once; then the Monday pass of the
 # morning point (Q18) or the automatic ingestion takes over. « Préparer l'aperçu » (tab) runs it on demand, validated later.
 JOURNAL_CONFLITS = 60                 # settled cases shown in the tab, the most recent first
 ESTIMATION_S = 7 * 86400             # the cost of a first check is computed again after a week
@@ -1228,7 +1344,7 @@ ESTIMATION_S = 7 * 86400             # the cost of a first check is computed aga
 # the first relevé measured on a real Studio, 2026-11-18, replaced the 2026-11-10 model; 3: the batches judged by the
 # script's headless calls, measured 2026-11-23).
 ESTIMATION_BAREME = 3
-COLLER_VERIFIER = '/cockpit:conflits rattrapage'
+COLLER_VERIFIER = '/cockpit:conflits-rattrapage'
 _estimation_faite = {'n': 0}          # one survey per computation at most: it reads the whole Studio (2 to 6 s)
 
 
@@ -1389,13 +1505,63 @@ def ligne_relance_conflits(dossier, metas, maintenant, instantane=None, c=None, 
     if not c.get('relance'):
         return None
     sid, repli = (c['session']['sessionId'], False) if c.get('session') else session_du_studio(dossier, metas)
-    detail = (f"À trancher dans la session « {c['titre_session']} »" + ('' if c.get('session') else
-              ' (à créer : ouvre une session dans le dossier du Studio et lance /cockpit:conflits)')
-              + f". Relance à partir de {c['seuils']['relance_cas']} conflits ou de {c['seuils']['relance_jours']} jours "
-              "sans traitement, réglable dans cette session.")
+    # No batch to do: the conflicts come in the sessions that work their subject, and one a day comes here. The
+    # session of the conflicts stays for those who want to look at the list.
+    detail = ("Les conflits te sont posés dans les sessions qui travaillent leur sujet ; ceux que personne ne travaille, "
+              "un par jour dans ce point. La liste complète est dans la session « " + c['titre_session'] + " »"
+              + ('' if c.get('session') else ' (à créer : ouvre une session dans le dossier du Studio et lance /cockpit:conflits)')
+              + f", si tu veux la voir. Relance à partir de {c['seuils']['relance_cas']} conflits ou de "
+              f"{c['seuils']['relance_jours']} jours sans traitement, réglable dans cette session.")
     return {'cle': cle_de(dossier, 'conflits', 'relance'), 'type': 'conflits',
             'titre': couper(f"Conflits du Studio : {c['raison']}"), 'detail': couper(detail, 400),
             'depuis': maintenant - c.get('jours', 0) * 86400, 'session': sid, 'repli': repli, 'dossier': dossier}
+
+
+def commande_accord(dossier):
+    """The exact command that writes the PM's agreement on the mechanical cases (conflits.py regler), as a session runs
+    it: `oui` applies them alone, `non` keeps them with the others."""
+    script = next((p for p in (ICI / 'conflits.py', ICI.parent.parent / 'conflits' / 'scripts' / 'conflits.py') if p.exists()),
+                  ICI.parent.parent / 'conflits' / 'scripts' / 'conflits.py')
+    return f'python3 "{script}" regler "{dossier}" --mecaniques-auto <oui|non>'
+
+
+def ligne_accord_mecaniques(dossier, c, metas, maintenant):
+    """The one question per Studio, until the PM answers: apply the mechanical cases alone? Only while the agreement
+    was never given (`mecaniques_auto` absent) and a mechanical case is open. The page cannot carry an answer back
+    to a script, so the line says the two commands: the PM tells a session of the Studio, which runs one of them."""
+    if c.get('accord') is not None or not c.get('mecaniques') or not c.get('lu', True):
+        return None
+    n = c['mecaniques']
+    sid, repli = (c['session']['sessionId'], False) if c.get('session') else session_du_studio(dossier, metas)
+    exemples = ' ; '.join(f"« {x} »" for x in (c.get('mecaniques_titres') or [])[:3])
+    detail = (f"{n} cas mécanique{'s' if n > 1 else ''} (une page sans le bandeau de son document, un compteur périmé, un "
+              f"doublon){' : ' + exemples if exemples else ''}. Dis à une session du Studio « oui, les appliquer seuls » "
+              f"(recommandé) ou « non, montre-les-moi » : elle lance {commande_accord(dossier)}, avec oui ou non. "
+              "Une seule fois par Studio.")
+    return {'cle': cle_de(dossier, 'conflits', 'accord-mecaniques'), 'type': 'conflits',
+            'titre': couper(f"Appliquer seuls les cas mécaniques de {parc.nom_projet(dossier)} ?"), 'detail': couper(detail, 900),
+            'depuis': maintenant, 'session': sid, 'repli': repli, 'dossier': dossier}
+
+
+def ligne_orpheline_conflits(dossier, c, metas, maintenant):
+    """The day's conflict that no session comes to fetch (conflits.orpheline_du_jour, chosen by the morning pass and
+    noted in conflits-semaine.json), while it is still open: one line, its title, the two dated values, the
+    recommendation and how to answer by voice."""
+    semaine = parc.lire_json(parc.INTERNE / 'conflits-semaine.json', {})
+    if not isinstance(semaine, dict) or str(semaine.get('jour') or '')[:10] != time.strftime('%Y-%m-%d', time.localtime(maintenant)):
+        return None
+    x = (semaine.get('studios') or {}).get(dossier) if isinstance(semaine.get('studios'), dict) else None
+    o = x.get('orpheline') if isinstance(x, dict) else None
+    if not isinstance(o, dict) or not all(isinstance(o.get(k), str) for k in ('cas', 'titre', 'ancienne', 'nouvelle')) \
+            or not hasattr(_charger_registre(), 'texte_orpheline'):
+        return None
+    if o['cas'] not in {u.get('id') for u in c.get('ouverts') or []}:
+        return None                       # settled since the morning, or taken by a session
+    sid, repli = (c['session']['sessionId'], False) if c.get('session') else session_du_studio(dossier, metas)
+    return {'cle': cle_de(dossier, 'conflits', 'orpheline', o['cas'], semaine.get('jour')), 'type': 'conflits',
+            'titre': couper('Un conflit que personne ne travaille : ' + o['titre']),
+            'detail': couper(_charger_registre().texte_orpheline(dict(o, recommande=o.get('recommande') or '')), 700),
+            'depuis': maintenant, 'session': sid, 'repli': repli, 'dossier': dossier}
 
 
 def _lignes_du_projet(tableau, dossier):
@@ -1416,8 +1582,8 @@ def conflits_global(studios_vus, metas, instantane=None, tableau=None):
         except Exception:
             continue
         if c.get('ouverts') or c.get('illisibles') or c.get('en_cours'):
-            sortie.append({'nom': s['nom'], 'dossier': s['dossier'], 'ouverts': len(c['ouverts']), 'en_cours': len(c.get('en_cours') or []),
-                           'nouveaux': c['nouveaux'],
+            sortie.append({'nom': s['nom'], 'dossier': s['dossier'], 'ouverts': len(c['ouverts']), 'client': c.get('client', 0),
+                           'en_cours': len(c.get('en_cours') or []), 'nouveaux': c['nouveaux'],
                            'illisibles': c['illisibles'], 'relance': c['relance'], 'raison': c['raison'],
                            'a_traiter': c['a_traiter'], 'session': c['session'], 'titre_session': c['titre_session'],
                            'commande': c['commande'], 'lu': c['lu']})
@@ -1783,7 +1949,11 @@ def lignes_du_studio(dossier, r, e, metas, etat, maintenant, debut, sources=None
         if not ligne['fermee']:
             ouvertes.append({'cle': cle, 'type': 'question', 'titre': couper(titre), 'detail': couper(detail, 400),
                              'depuis': l.get('depuis') or maintenant, 'session': session_de_ligne(l), 'repli': False,
-                             'session_titre': l.get('session') or ''})
+                             'session_titre': l.get('session') or '',
+                             # the board's own rank, so the morning point keeps the board's order (PM, Q1, 2026-11-30)
+                             'rang_tableau': [(l.get('urgence') or (parc.RANG_OUVERTE,))[0],
+                                              (l.get('echeance') or 0) if l.get('proche') else 0,
+                                              -(l.get('recente') or l.get('depuis') or maintenant)]})
     ouvertes.sort(key=lambda x: ordre_ligne(x, maintenant))
     return nom, ouvertes
 
@@ -1798,18 +1968,22 @@ def _cle_a_toi_migree(etat, dossier, texte):
 
 
 def ordre_ligne(l, maintenant):
-    """The order of the board, for the lists of the morning point (PM, Q8, 2026-11-26): a close or late deadline first,
-    the oldest due date first; then the most recent line first. An entry (information, nothing waits) comes last.
-    (rank, due date, minus the age): compared as a tuple."""
+    """The order of the board, for the lists of the morning point (PM, Q8, 2026-11-26; Q1, 2026-11-30): the rank the
+    board gave a question (`rang_tableau`: close deadline, a session blocked for less than 24 h, the rest; then the
+    deadline, then the most recent first), the same rule for a request (a deadline within ECHEANCE_JOURS first, the
+    oldest due date first; then the most recent). An entry (information, nothing waits) comes last.
+    (rank, due date as a timestamp, minus the age): compared as a tuple."""
     if l.get('type') == 'entree':
-        return (2, '', -l['depuis'])
+        return (9, 0, -l['depuis'])
+    if l.get('rang_tableau'):
+        return tuple(l['rang_tableau'])
     try:
-        jours = (dt.date.fromisoformat(l['echeance']) - dt.date.fromtimestamp(maintenant)).days
+        d = dt.date.fromisoformat(l['echeance'])
     except (KeyError, TypeError, ValueError):
-        jours = None
-    if jours is not None and jours <= parc.ECHEANCE_JOURS:
-        return (0, l['echeance'], -l['depuis'])
-    return (1, '', -l['depuis'])
+        d = None
+    if d is not None and (d - dt.date.fromtimestamp(maintenant)).days <= parc.ECHEANCE_JOURS:
+        return (parc.RANG_PROCHE, dt.datetime.combine(d, dt.time(12)).timestamp(), -l['depuis'])
+    return (parc.RANG_OUVERTE, 0, -l['depuis'])
 
 
 def priorite_a_toi(ligne, texte, maintenant):
@@ -1904,12 +2078,18 @@ def ingestion_du_matin(liste, maintenant):
     debut = debut_fenetre(maintenant) * 1000
     entre, demandes = [], []
     moi = identite()
+    # An entry that gave an « À toi de jouer » carries the same source link (ingestion kit, 2026-11-06). It is not
+    # news: the request is on the board under its own title, and an entry with another title only looked like a
+    # missing task (PM, 2026-11-27). Closed requests count too, so the entry does not come back once the PM is done.
+    etat = lire_etat()
     for p in (liste or {}).get('projets') or []:
-        # An entry that gave an open « À toi de jouer » carries the same source link (ingestion kit, 2026-11-06).
-        taches = {l['lien']: l['cle'] for l in p.get('lignes') or [] if l['type'] == 'a_toi' and l.get('lien')}
+        taches = {l['lien'] for l in p.get('lignes') or [] if l['type'] == 'a_toi' and l.get('lien')}
+        taches |= {v['lien'] for v in etat.values() if v.get('type') == 'a_toi' and v.get('studio') == p['dossier'] and v.get('lien')}
         for l in p.get('lignes') or []:
             if l['type'] == 'entree':
                 lien = l.get('lien') or ''
+                if lien and lien in taches:
+                    continue
                 titre, detail = titre_et_detail(l['titre'], l.get('detail') or '')
                 origine = origine_entree(lien, f"{l['titre']} : {l.get('detail') or ''}")
                 # What the PM wrote himself is not news to him (PM, 2026-11-17: « Ton accusé de réception… · Mail · <le PM> »).
@@ -1918,7 +2098,7 @@ def ingestion_du_matin(liste, maintenant):
                 entre.append({'cle': l['cle'], 'projet': p['nom'], 'lien': lien,
                               'phrase': l['titre'] + (f" : {l['detail']}" if l.get('detail') else ''),
                               'titre': titre, 'detail': detail, 'origine': origine,
-                              'tache': taches.get(lien) if lien else None, 'dossier': p['dossier'],
+                              'dossier': p['dossier'],
                               'session': l.get('session')})   # without a link, « Ouvrir ↗ » the Studio's session
             elif l['type'] == 'a_toi' and l['depuis'] >= debut:
                 demandes.append({'cle': l['cle'], 'titre': l['titre'], 'projet': p['nom'], 'echeance': l.get('echeance'),
@@ -2128,14 +2308,20 @@ def calculer(e=None, maintenant=None, metas=None, ecrire=True, depuis_connecteur
                 relance = ligne_relance_conflits(d, metas, maintenant, instantane, c, qs)
                 verifier = ligne_verifier_conflits(d, c, etat, maintenant, metas)
                 repasse = ligne_repasse_conflits(d, c, etat, maintenant, metas)
+                accord = ligne_accord_mecaniques(d, c, metas, maintenant)
+                orpheline = ligne_orpheline_conflits(d, c, metas, maintenant)
             except Exception:
-                relance = verifier = repasse = None   # a failure costs only these lines
+                relance = verifier = repasse = accord = orpheline = None   # a failure costs only these lines
             if relance:
                 ouvertes.append(relance)
             if verifier:
                 ouvertes.append(verifier)
             if repasse:
                 ouvertes.append(repasse)
+            if accord:
+                ouvertes.append(accord)
+            if orpheline:
+                ouvertes.append(orpheline)
         vu = {'nom': nom, 'dossier': d, 'role': r}
         if s.get('instantane'):
             vu['lu'] = int((s.get('lu') or 0) * 1000)   # lu par le dernier calcul hors du connecteur, à cette heure
@@ -2179,7 +2365,7 @@ def calculer(e=None, maintenant=None, metas=None, ecrire=True, depuis_connecteur
     # of the lines of that urgency; a project with nothing but entries (or nothing open) after the others.
     def rang_projet(p):
         rangs = [ordre_ligne(l, maintenant) for l in p['lignes']]
-        urgence = min((r[0] for r in rangs), default=3)
+        urgence = min((r[0] for r in rangs), default=10)
         return (urgence, min((r[2] for r in rangs if r[0] == urgence), default=0), p['nom'].lower())
     projets.sort(key=rang_projet)
     sortie = {'genere': int(maintenant * 1000), 'page': page_mon_studio(), 'studios': connus,

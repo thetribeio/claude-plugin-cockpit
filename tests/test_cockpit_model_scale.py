@@ -1,6 +1,6 @@
 """Tests of the two hooks of the model scale: python3 -m unittest discover -s tests
 
-- hooks/reglage_ouverture.py: on a session's first message only, Claude is told to set its own model and effort.
+- hooks/reglage_ouverture.py: on a session's first message only, Claude is told to say which model and effort fit (never to set them on itself).
 - hooks/bareme_modele.py: an Opus or Fable sub-agent needs « [modèle justifié] », a launched session needs a model and
   Fable needs « [fable demandé] ».
 
@@ -68,9 +68,11 @@ class OpeningSetting(Base):
 
     def test_first_message_prints_then_silent(self):
         out = self.prompt()
-        for word in ("Réglage d'ouverture", 'set_session_model', 'set_session_effort', 'Fable', 'Opus high',
-                     'attends le oui du PM'):
+        for word in ("Réglage d'ouverture", 'Réglage conseillé', 'adapté', 'menu du modèle',
+                     "n'appelle pas set_session_model ni set_session_effort sur toi-même"):
             self.assertIn(word, out)
+        for word in ('attends le oui', 'Change toi-même'):
+            self.assertNotIn(word, out)
         self.assertNotIn('Eric', out)
         self.answered()
         self.assertEqual(self.prompt(), '')

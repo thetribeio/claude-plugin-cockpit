@@ -26,6 +26,10 @@ LONG = ("J'ai relu le plan et corrigé les trois écarts de dates entre la page 
 BLOC = LONG + "\n\n**À trancher**\n\nQ1 · Envoyer le plan ? : Tu l'envoies demain.\n1) **L'envoyer** (recommandé) : tel quel\n2) **Attendre** : lundi\n"
 
 
+def mauvais_q():
+    return base.Hook.MAUVAIS
+
+
 class SansFin(unittest.TestCase):
     def sf(self, t):
         return fq.sans_fin(parc, t)
@@ -58,7 +62,7 @@ class SansFin(unittest.TestCase):
 
 
 class Hook(unittest.TestCase):
-    def run_hook(self, texte, host=base.HOST, state=None, cartes=None, premier=None, **entree):
+    def run_hook(self, texte, host=base.HOST, state=None, cartes=None, premier=None, dossier='studio', **entree):
         with tempfile.TemporaryDirectory() as home:
             ms = pathlib.Path(home) / 'Mon Studio' / '.parc'
             ms.mkdir(parents=True)
@@ -76,6 +80,12 @@ class Hook(unittest.TestCase):
                 app.mkdir(parents=True)
                 (app / f'{base.HOST}.json').write_text(json.dumps(dict(cartes, sessionId=base.HOST, cliSessionId='abc')))
                 env['MON_STUDIO_APP_SESSIONS'] = str(pathlib.Path(home) / 'app')
+            if dossier:   # 'studio' (manifest) or 'dev' (plain folder), both under the temp home
+                d = pathlib.Path(home).resolve() / 'code' / dossier
+                (d / '.claude').mkdir(parents=True)
+                if dossier == 'studio':
+                    (d / '.claude' / '.studio-manifest.json').write_text('{}')
+                entree['cwd'] = str(d)
             entree = dict({'session_id': 'abc', 'transcript_path': t}, **entree)
             r = subprocess.run(['python3', str(HOOK)], input=json.dumps(entree), capture_output=True, text=True,
                                timeout=30, env=env)
@@ -119,6 +129,14 @@ class Hook(unittest.TestCase):
         # moved up to the top level: read like any session
         out, _ = self.run_hook(LONG, cartes={'spawnedFrom': {'sessionId': 'local_x'}, 'lineageDetached': True})
         self.assertEqual(json.loads(out)['decision'], 'block')
+
+    def test_only_in_studio_sessions(self):
+        # outside any Studio: no block, no journal line; in a Studio (manifest): blocked like before
+        self.assertEqual(self.run_hook(LONG, dossier='dev'), ('', []))
+        self.assertEqual(self.run_hook(mauvais_q(), dossier='dev'), ('', []))
+        out, journal = self.run_hook(LONG, dossier='studio')
+        self.assertEqual(json.loads(out)['decision'], 'block')
+        self.assertEqual(journal[0]['ecarts'], ['sans_fin'])
 
     def test_empty_turn_passes(self):
         self.assertEqual(self.run_hook('')[0], '')

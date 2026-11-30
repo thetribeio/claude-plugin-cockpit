@@ -290,7 +290,7 @@ class Page(unittest.TestCase):
 
     def test_the_tab_counts_the_questions_with_the_register_s_cases(self):
         sortie = self.run_page(en_cours=[{'question': 'Q ?', 'options': '', 'session': TRI, 'session_titre': 'S', 'depuis': 1}])
-        self.assertIn('1 conflit ouvert', sortie['projetLigneConflits'] if 'projetLigneConflits' in sortie else sortie['projetConflits'])
+        self.assertIn('1 conflit attend ta décision', sortie['projetLigneConflits'] if 'projetLigneConflits' in sortie else sortie['projetConflits'])
 
     def test_the_backlog_decisions_are_marked_in_the_journal(self):
         html = self.run_page(tranches=1, journal=[{'sujet': 'Plafond de remise', 'date': '12/11/2026', 'par': 'le PM',

@@ -28,7 +28,9 @@ class NothingForYou(unittest.TestCase):
     def test_a_negation_of_the_sort_makes_no_line(self):
         for phrase in ("Pas besoin de ton go sur Q3.",
                        "Rien à faire de ton côté sur ce point.",
-                       "Aucune action de ta part."):
+                       "Aucune action de ta part.",
+                       "Rien de nouveau à faire de ton côté.",
+                       "J'ai fusionné les quatre branches. Rien de nouveau à faire de ton côté."):
             self.assertEqual(asks(phrase), [], phrase)
 
     def test_a_real_ask_stays(self):

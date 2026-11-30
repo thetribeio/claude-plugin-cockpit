@@ -5,7 +5,7 @@ No scheduled task per Studio. The first morning point of the week opens the pass
 checked once (« Dernier passage ») and without an active automatic ingestion; `matin.py preparer` hands the subjects and
 the judging instructions to the task, which gives its judgments to the connector's tool `conflits_juger`: the decisions
 go to the register, nothing is marked in the documents. The prepared preview became a gesture from the board
-(« Préparer l'aperçu », `/cockpit:conflits préparer`). Synthetic data, temporary HOME."""
+(« Préparer l'aperçu », `/cockpit:conflits-rattrapage préparer`). Synthetic data, temporary HOME."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import datetime as dt
 import importlib.util
@@ -62,52 +62,34 @@ class Base(unittest.TestCase):
 
 
 class Semaine(Base):
-    def test_a_checked_studio_gets_its_pass_once_a_week(self):
-        self.verifie_une_fois()
-        avant = F.snapshot(self.studio)
-        passes = self.m.passes_du_jour(self.studios, LUNDI)
-        self.assertEqual(len(passes), 1)
-        x = passes[0]
-        self.assertEqual(x['studio'], 'Projet Alpha')
-        self.assertTrue(x['plan'].endswith('projet/.conflits/passe-2026-11-16.json'))
-        self.assertIn('Lot 1', x['texte'])
-        self.assertGreater(x['sujets'], 0)
-        # Nothing written in the documents: only the plan next to the register.
-        apres = F.snapshot(self.studio)
-        self.assertEqual({k: v for k, v in apres.items() if '.conflits' not in k}, avant)
-        # Later the same day: nothing again.
-        self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI + 3600), [])
-        # The next morning: again (nothing was judged).
-        self.assertEqual(len(self.m.passes_du_jour(self.studios, LUNDI + 86400)), 1)
-
-    def test_never_checked_or_member_studios_are_left_out_ingested_ones_are_not(self):
-        self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])   # no « Dernier passage »
-        self.verifie_une_fois()
+    """Since 2026-11-27 the morning point launches the pass in the background and hands nothing to the task
+    (test_conflits_au_fil_de_l_eau.py covers the pass itself)."""
+    def test_never_checked_or_member_studios_are_left_out(self):
+        lances = []
+        self.assertEqual(self.m.conflits_du_jour([str(self.studio)], LUNDI), {})   # no « Dernier passage »
         membre = [dict(self.studios[0], role='membre')]
-        self.assertEqual(self.m.passes_du_jour(membre, LUNDI + 86400), [])
-        etat = {'nouvelles': [{'ts': dt.datetime.fromtimestamp(LUNDI + 13 * 86400).isoformat(), 'texte': ''}]}
-        (self.studio / 'projet' / '.ingestion-auto-state.json').write_text(json.dumps(etat), encoding='utf-8')
-        self.assertEqual(len(self.m.passes_du_jour(self.studios, LUNDI + 14 * 86400)), 1)
+        self.assertEqual(self.m.passes_du_jour(membre, LUNDI, lances.append), [])
+        self.assertEqual(lances, [])
 
-    def test_a_week_too_heavy_waits_for_the_next_monday(self):
+    def test_a_day_too_heavy_waits_for_the_next_morning(self):
         self.verifie_une_fois()
-        c = self.m._charger_conflits()
-        c.PASSE_MATIN_CARACTERES = 100
-        with mock.patch.object(self.m, '_charger_conflits', return_value=c):
-            self.assertEqual(self.m.passes_du_jour(self.studios, LUNDI), [])
-        self.assertFalse((self.studio / 'projet' / '.conflits').exists())   # no plan kept
+        with mock.patch.dict(os.environ, {'CONFLITS_CLAUDE': '/bin/false'}):
+            x = self.conflits.passe_auto(str(self.studio), reste=100)
+        self.assertEqual(x['etat'], 'trop')
+        self.assertFalse(list((self.studio / 'projet').glob('.conflits/passe-*.json')))   # no plan kept
 
-    def test_preparer_hands_the_subjects_and_the_instructions(self):
+    def test_preparer_launches_the_pass_and_hands_nothing(self):
         self.verifie_une_fois()
-        r = self.m.preparer(LUNDI)
-        self.assertEqual(len(r['conflits']), 1)
-        self.assertIn('`M` (marquage sûr)', r['conflits_consigne'])
-        self.assertEqual(self.m.preparer(LUNDI + 600).get('conflits'), None)   # once a day
-        self.assertNotIn('conflits_consigne', self.m.preparer(LUNDI + 600))
+        with mock.patch.object(self.m, '_lancer_en_fond') as lancer:
+            r = self.m.preparer(LUNDI)
+            self.m.preparer(LUNDI + 600)
+        lancer.assert_called_once_with([str(self.studio)])
+        self.assertNotIn('conflits', r)
+        self.assertNotIn('conflits_consigne', r)
 
     def test_a_failure_never_stops_the_morning_point(self):
         self.verifie_une_fois()
-        with mock.patch.object(self.m, '_charger_conflits', side_effect=FileNotFoundError('conflits.py')):
+        with mock.patch.object(self.m, '_lancer_en_fond', side_effect=OSError('refusé')):
             r = self.m.preparer(LUNDI)
         self.assertNotIn('conflits', r)
         self.assertIn('studios', r)
@@ -118,7 +100,7 @@ class Connecteur(Base):
         super().setUp()
         self.mcp = charger('mcp_lundi', SCRIPTS / 'mcp_mon_studio.py')
         self.verifie_une_fois()
-        self.plan = self.m.passes_du_jour(self.studios, LUNDI)[0]['plan']
+        self.plan = self.conflits.ouvrir_passe(str(self.studio))['chemin']
 
     def test_the_judgments_go_to_the_register_and_nothing_is_marked(self):
         roadmap = (self.studio / '2-cadrage' / 'roadmap.md').read_text(encoding='utf-8')
@@ -151,10 +133,6 @@ class Connecteur(Base):
         self.assertIn('conflits_juger', noms)
         install = charger('install_lundi', SCRIPTS / 'install.py')
         self.assertIn('mcp__mon-studio__conflits_juger', install.SCRIPT_RULES)
-        consigne = (ASSETS / 'consigne-point-du-matin.md').read_text(encoding='utf-8')
-        self.assertIn("`conflits_juger` du connecteur mon-studio", consigne)
-        self.assertIn("suis `conflits_consigne`", consigne)
-        self.assertIn("`conflits_juger` du connecteur mon-studio", self.m.CONSIGNE_CONFLITS)
 
 
 class SansTache(unittest.TestCase):
@@ -163,7 +141,7 @@ class SansTache(unittest.TestCase):
         self.assertNotIn('Conflits, passe hebdo', SKILL_CONFLITS)
         self.assertNotIn("Conflits, aperçu préparé", SKILL_CONFLITS)
         self.assertIn('Aucune tâche planifiée par Studio', SKILL_CONFLITS)
-        self.assertIn('/cockpit:conflits préparer', SKILL_CONFLITS)
+        self.assertIn('/cockpit:conflits-rattrapage préparer', SKILL_CONFLITS)
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
         self.assertNotIn('jamais planifiée', readme)
         self.assertIn('aucune tâche planifiée par Studio', readme)
@@ -174,18 +152,19 @@ class SansTache(unittest.TestCase):
         for ligne in brief.splitlines():
             ligne = ligne.lstrip('> ').strip()
             if ligne.startswith(('- `M`', '- `PM`', '- `absence`', '- `rien`', '« Rien » est strict', 'Genres particuliers',
-                                 'Une décision tirée')):
+                                 'Une décision tirée', 'Un sujet qui porte sur la même donnée')):
                 self.assertIn(ligne, c.CONSIGNE_JUGEMENT)
+        self.assertIn("Un sujet qui porte sur la même donnée", brief)
         for regle in ('La dernière source datée fait foi', 'Donnée figée', 'Action déjà faite'):
             self.assertIn(regle, c.CONSIGNE_JUGEMENT)
 
     def test_the_prepare_gesture_from_the_board(self):
         page = (ASSETS / 'page-servie.html').read_text(encoding='utf-8')
-        self.assertIn('data-copier="/cockpit:conflits préparer"', page)
+        self.assertIn('data-copier="/cockpit:conflits-rattrapage préparer"', page)
         self.assertIn("Préparer l\\'aperçu ↗", page)
         mcp = charger('mcp_lundi_motif', SCRIPTS / 'mcp_mon_studio.py')
-        self.assertTrue(re.fullmatch(mcp.COPIE_MOTIF, '/cockpit:conflits préparer'))
-        self.assertFalse(re.fullmatch(mcp.COPIE_MOTIF, '/cockpit:conflits préparer; rm -rf'))
+        self.assertTrue(re.fullmatch(mcp.COPIE_MOTIF, '/cockpit:conflits-rattrapage préparer'))
+        self.assertFalse(re.fullmatch(mcp.COPIE_MOTIF, '/cockpit:conflits-rattrapage préparer; rm -rf'))
 
 
 class AnciennesTaches(unittest.TestCase):

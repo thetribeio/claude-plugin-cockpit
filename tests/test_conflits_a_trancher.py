@@ -154,11 +154,11 @@ class Page(unittest.TestCase):
         q29 = self.q('Q29 · Alpha · Conflits Studio : Lancer la passe', compte=False)
         sortie = self.run_page(questions_session=[q29], en_cours=[q29])
         self.assertIn('Questions de la session', sortie['projetConflits'])
-        self.assertNotIn('conflit ouvert', json.dumps(sortie, ensure_ascii=False))
+        self.assertNotIn('attend ta décision', json.dumps(sortie, ensure_ascii=False))
 
     def test_a_question_with_no_case_is_counted_with_the_cases(self):
         sortie = self.run_page(ouverts=[self.cas()], questions_session=[self.q('Couleur du bouton ?')])
-        self.assertIn('2 conflits ouverts', json.dumps(sortie, ensure_ascii=False))
+        self.assertIn('2 conflits attendent ta décision', json.dumps(sortie, ensure_ascii=False))
 
 
 if __name__ == '__main__':

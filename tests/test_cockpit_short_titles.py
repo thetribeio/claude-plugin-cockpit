@@ -198,7 +198,10 @@ class Hook(unittest.TestCase):
             (pathlib.Path(home) / 'Mon Studio' / '.parc').mkdir(parents=True)
             if state is not None:
                 (pathlib.Path(home) / 'Mon Studio' / '.parc' / 'cockpit.json').write_text(json.dumps(state))
-            entree = dict({'session_id': 'abc', 'transcript_path': transcript(home, texte)}, **entree)
+            studio = pathlib.Path(home).resolve() / 'code' / 'studio'   # the rules apply in Studio sessions only
+            (studio / '.claude').mkdir(parents=True)
+            (studio / '.claude' / '.studio-manifest.json').write_text('{}')
+            entree = dict({'session_id': 'abc', 'transcript_path': transcript(home, texte), 'cwd': str(studio)}, **entree)
             r = subprocess.run(['python3', str(HOOK)], input=json.dumps(entree), capture_output=True, text=True,
                                timeout=30, env=env_app(home, host))
             journal = pathlib.Path(home) / 'Mon Studio' / '.parc' / 'format-questions.jsonl'
@@ -266,7 +269,10 @@ class Hook(unittest.TestCase):
             parc_dir = pathlib.Path(home) / 'Mon Studio' / '.parc'
             parc_dir.mkdir(parents=True)
             (parc_dir / 'cockpit.json').write_text(json.dumps({'page': 'x', 'disabled': True}, indent=2) + '\n')
-            entree = json.dumps({'session_id': 'abc', 'transcript_path': transcript(home, self.MAUVAIS)})
+            studio = pathlib.Path(home).resolve() / 'code' / 'studio'
+            (studio / '.claude').mkdir(parents=True)
+            (studio / '.claude' / '.studio-manifest.json').write_text('{}')
+            entree = json.dumps({'session_id': 'abc', 'transcript_path': transcript(home, self.MAUVAIS), 'cwd': str(studio)})
             env = env_app(home, CLAUDE_PLUGIN_ROOT=str(ROOT))
             r = subprocess.run(['bash', '-c', commande], input=entree, capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(r.stdout, '')

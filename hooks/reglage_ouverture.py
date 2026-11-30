@@ -1,10 +1,11 @@
-"""UserPromptSubmit hook: on the first message of a session, Claude sets its own model and effort, per the scale.
+"""UserPromptSubmit hook: on the first message of a session, Claude says which model and effort fit the request.
 
 Rule 6 of regles/modele-effort.md was only a text; this hook gives it at the right moment. On the first message of a
-session (the transcript holds no assistant line yet), it prints one instruction: choose the setting the request needs
-(Haiku low, Sonnet medium, Opus medium, Opus high only for a really hard problem), change it without asking with
-`set_session_model` / `set_session_effort`, and announce it in one line. Fable and Opus high are only proposed: the
-session keeps its setting until the PM says yes. From the second message on, nothing.
+session (the transcript holds no assistant line yet), it prints one instruction: say the setting the request needs
+(Haiku low, Sonnet medium, Opus medium, Opus high only for a really hard problem), as « Réglage : ..., adapté. » when
+the current one fits, or as « Réglage conseillé : ... » telling the PM to change it in the model menu. A session cannot
+change its own model or effort (the app refuses set_session_model / set_session_effort on the session itself,
+2026-11-27), so the instruction forbids it. From the second message on, nothing.
 
 Off with `"reglage_ouverture": false` in ~/Mon Studio/.parc/cockpit.json (or $MON_STUDIO/.parc/cockpit.json), set by
 `install.py switch reglage-ouverture off`. Silent while the PM keeps a personal copy of the same hook,
@@ -22,15 +23,13 @@ CONSIGNE = (
     "Réglage d'ouverture : c'est le premier message de cette session. Choisis le réglage selon le barème "
     "au vu de sa demande : Haiku low pour lire, chercher, vérifier ; Sonnet medium pour rédiger, synthétiser, "
     "petit code ; Opus medium pour un livrable client, un cadrage, un arbitrage, un chiffrage ou un kit ; "
-    "Opus high seulement pour un problème réellement difficile. Change toi-même le modèle et l'effort, sans "
-    "demander, avec les outils set_session_model et set_session_effort (ne change que ce qui diffère de ton "
-    "réglage actuel), puis ouvre ta réponse par une ligne « Réglage : <modèle>, effort <niveau> — <raison en "
-    "quelques mots> ». Si ton réglage actuel convient déjà, écris « Réglage : <modèle>, effort <niveau>, adapté. » "
-    "Exception : pour Fable ou pour Opus high, ne change rien ; ouvre par « Réglage conseillé : <modèle>, effort "
-    "<niveau> — <raison> (réglage actuel : <le tien>) », propose de basculer et attends le oui du PM. "
+    "Opus high seulement pour un problème réellement difficile. Tu ne peux pas changer ton propre modèle ni ton "
+    "effort (l'app le refuse) : n'appelle pas set_session_model ni set_session_effort sur toi-même. Si ton réglage "
+    "actuel convient, ouvre ta réponse par « Réglage : <modèle>, effort <niveau>, adapté. » Sinon, ouvre par "
+    "« Réglage conseillé : <modèle>, effort <niveau> — <raison en quelques mots>. Change-le dans le menu du modèle, "
+    "sous la zone de saisie (actuel : <le tien>). » ; si le travail tient au niveau du dessous, fais-le quand même. "
     "Puis traite sa demande normalement."
 )
-
 
 def mon_studio():
     return pathlib.Path(os.environ.get('MON_STUDIO') or (pathlib.Path.home() / 'Mon Studio'))

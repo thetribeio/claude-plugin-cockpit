@@ -959,7 +959,7 @@ FEU = re.compile(r"""(?ix)
   | \bsi\s+tu\s+(?:valides|confirmes|es\s+d['’]accord|me\s+dis|me\s+donnes)\b
   | \bde\s+ton\s+côté\b | \bcôté\s+PM\b | \bton\s+tour\b | \bpour\s+toi\s*:
 """)
-NEGATION = re.compile(r"(?i)\brien\s+(?:à\s+faire|de\s+ton|d['’]autre|n['’]attend|ne\s+t['’]attend)|\bplus\s+rien\s+à\b"
+NEGATION = re.compile(r"(?i)\brien\s+(?:(?:de\s+nouveau\s+)?à\s+faire|de\s+ton|d['’]autre|n['’]attend|ne\s+t['’]attend)|\bplus\s+rien\s+à\b"
                       r"|\baucun(?:e)?\s+(?:action|geste|retour|décision)\b|^possible\s+ensuite\b"
                       r"|\bpas\s+(?:à|pour)\s+(?:trancher|décider|valider|arbitrer)\b"
                       r"|\bpas\s+besoin\b|\bn['’]a\s+(?:pas|plus)\s+besoin\b|\bsans\s+(?:rien|action)\b|\bpas\s+de\s+feu\s+vert\b"
@@ -996,7 +996,7 @@ CONDITION = re.compile(r"(?i)^(?:si|s['’]ils?|sinon|quand|lorsque?|la\s+procha
 # « Rien à faire de ton côté » (format du PM, règle 9) : le message ne demande rien hors de ses questions numérotées.
 # La phrase pleine, au plus avec « pour l'instant » ou « d'ici là » : pas sous condition (« Si…, rien à faire de ton
 # côté »), ni avec une exception (« …, sauf ce Q22 ok ») ou un sujet (« … sur le Studio pilote »), qui laissent le reste.
-RIEN_A_FAIRE = re.compile(r"(?i)\brien\s+à\s+faire\s+de\s+ton\s+côté\b"
+RIEN_A_FAIRE = re.compile(r"(?i)\brien\s+(?:de\s+nouveau\s+)?à\s+faire\s+de\s+ton\s+côté\b"
                           r"|\bnothing\s+(?:to\s+do|needed|required)\s+(?:on|from)\s+your\s+(?:side|end)\b")
 RIEN_SEUL = re.compile(r"(?i)^(?:[\s,]*(?:pour\s+l['’]instant|pour\s+le\s+moment|d['’]ici\s+là|à\s+ce\s+stade|maintenant|aujourd['’]hui"
                        r"|ici|dans\s+cette\s+session))*[\s.!…*_]*$")
