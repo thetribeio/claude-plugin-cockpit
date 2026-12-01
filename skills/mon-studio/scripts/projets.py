@@ -1066,6 +1066,34 @@ def conflits_du_projet(dossier, metas=None, instantane=None, depuis_connecteur=F
     return sortie
 
 
+def _a_trancher(reg, c, e):
+    """What the tab needs to settle a case without a session (PM, 2026-11-27), beside its level (`niveau`, 'evident' or
+    'arbitrage', given before): its recommendation and why, its
+    context and reasons, the three options (recommended first, the case's own wording when it has one), the PM's
+    comments, the rewording state (`reprise`: None, « en cours », « en attente ») and when it was last reworded.
+    `e` removes the codes, as everywhere in the tab."""
+    f = c.get('file') or {}
+    options = reg.options_du_cas(f) if hasattr(reg, 'options_du_cas') else []
+    return {'cas': c['id'], 'recommande': f.get('recommande'), 'pourquoi': e(f.get('pourquoi') or ''), 'contexte': e(f.get('contexte') or ''),
+            'raisons': list(f.get('raisons') or []),
+            'options': [dict(o, description=e(o['description'])) for o in options],
+            'commentaires': [{'date': x['date'], 'texte': x['texte']} for x in f.get('commentaires') or []],
+            'reprise': f.get('reprise'), 'reformule_le': f.get('reformule_le')}
+
+
+def _epic_lisible(c, e):
+    """The subject of a case for the tab: its epic's title without its code (« EP-nnn · Créer un site » → « Créer un
+    site »), « transverse », or None when the case is not attached yet."""
+    f = c.get('file') or {}
+    if f.get('epic') == 'transverse':
+        return 'transverse'
+    texte = (f.get('epic_texte') or '').strip()
+    if not f.get('epic') or not texte:
+        return None
+    titre = texte.split(' · ', 1)[1].strip() if ' · ' in texte else ''
+    return e(titre) if titre else None
+
+
 def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur=False, maintenant=None):
     """The conflicts tab: {'ouverts': [...], 'illisibles': n, 'session': {...} | None, 'titre_session', 'lu',
     'nouveaux' (open cases the PM has not been shown yet: the tab's dot), 'relance' and 'raison' (the reminder in
@@ -1076,7 +1104,7 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
               titre_session_conflits(d), 'commande': '/cockpit:conflits', 'lu': True, 'nouveaux': 0, 'relance': False,
               'raison': '', 'a_traiter': {'evident': 0, 'arbitrage': 0}, 'pm': 0, 'client': 0, 'mecaniques': 0, 'accord': None, 'jours': 0, 'dernier_passage': None,
               'journal': [], 'tranches': 0, 'verification': None, 'premiere': None, 'relecture': None,
-              'copie_le': None, 'en_retard': False}
+              'copie_le': None, 'en_retard': False, 'tickets_a_corriger': 0, 'attend_client': []}
     reg = _charger_registre()
     if reg is None:
         sortie['lu'] = False
@@ -1133,9 +1161,23 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     e = (lambda x: reg.sans_codes(x, titres)) if hasattr(reg, 'sans_codes') else (lambda x: x)
     lisible = getattr(reg, 'chemin_lisible', lambda x: x)
     v = lambda x: dict(x, texte=e(x['texte']), source=lisible(x['source']))
-    sortie['ouverts'] = [{'id': c['id'], 'sujet': e(c['sujet']), 'ancienne': v(c['ancienne']), 'nouvelle': v(c['nouvelle']),
-                          'communique': c['communique'], 'detecte': c['detecte'], 'nouveau': c['n'] > vu,
-                          'niveau': (c.get('file') or {}).get('niveau', 'arbitrage')} for c in ouverts]
+    # Each row says its subject (« Conflits à chaud », 2026-11-29): the epic's title, or « transverse »; a group of
+    # duplicates is one row, its main case, with how many it carries (one answer settles them all).
+    sortie['ouverts'] = [dict({'id': c['id'], 'sujet': e(c['sujet']), 'ancienne': v(c['ancienne']), 'nouvelle': v(c['nouvelle']),
+                               'communique': c['communique'], 'detecte': c['detecte'], 'nouveau': c['n'] > vu,
+                               'niveau': (c.get('file') or {}).get('niveau', 'arbitrage'), 'epic': _epic_lisible(c, e),
+                               'groupe': len(groupes.get(c['id']) or [])}, **_a_trancher(reg, c, e))
+                          for c in ouverts]
+    # What waits for the client is not the PM's to settle: titles only, folded in the tab, never counted for him.
+    lies = reg.rattaches(groupes) if hasattr(reg, 'rattaches') else set()
+    sortie['attend_client'] = [{'id': c['id'], 'sujet': e(c['sujet']), 'epic': _epic_lisible(c, e)} for c in r['cas']
+                               if c['etat'] == 'ouvert' and (c.get('file') or {}).get('attend') and c['id'] not in lies]
+    # The tickets still describing a value replaced by a settled case, queued for the morning point (2026-11-27).
+    try:
+        garde = ((lire_instantane() if instantane is None else instantane).get(d) or {}).get('conflits_tickets')
+        sortie['tickets_a_corriger'] = len(reg.file_tickets(d, garde)) if hasattr(reg, 'file_tickets') else 0
+    except Exception:
+        sortie['tickets_a_corriger'] = 0
     # The journal of the register (PM, Q12, 2026-11-15), like the project's journal of actions: what was settled,
     # when, by whom; and « Studio à jour depuis le … », the last complete pass.
     sortie['dernier_passage'] = r.get('dernier_passage')

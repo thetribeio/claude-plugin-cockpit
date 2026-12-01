@@ -48,7 +48,7 @@ def load(name, env):
 class ParcHasNoServer(unittest.TestCase):
     def test_server_options_are_gone(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env = dict(os.environ, HOME=tmp, MON_STUDIO=str(pathlib.Path(tmp) / 'Mon Studio'))
+            env = dict(os.environ, HOME=tmp, PYTHONDONTWRITEBYTECODE='1', MON_STUDIO=str(pathlib.Path(tmp) / 'Mon Studio'))
             for option in ('--servir', '--lanceur', '--installer', '--desinstaller'):
                 with self.subTest(option=option):
                     r = subprocess.run([sys.executable, str(SCRIPTS / 'parc.py'), option], capture_output=True,

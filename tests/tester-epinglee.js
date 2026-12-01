@@ -5,7 +5,7 @@
 // value] to click in order), `frais` (the field of that name of « lignes »: false for a board the connector computes
 // again), `lancerMs` (the page's timers of that delay are run once the board is shown), `puisFrais` (the same board comes
 // again with `frais: true`, or with the lines `puisLignes`; `redessine` says if the board was drawn again), `deciderErreur` and `repondreErreur` (the error code the tool « decider » or « repondre »
-// throws), `repondre` (what « repondre » returns, Q40: { mode, raison, texte, clic }), `anciennes` (the « Anciennes » lines of the board), `reclassement` (true: the switch of the reclassement button is on), `lire` (what the tool « lire » returns) and `lireErreur`. Prints a JSON of what the page shows and of the tool calls it made.
+// throws), `repondre` (what « repondre » returns, Q40: { mode, raison, texte, clic }), `anciennes` (the « Anciennes » lines of the board), `reclassement` (true: the switch of the reclassement button is on), `lire` (what the tool « lire » returns) and `lireErreur`, `trancher` (action → what « conflits_trancher » returns) and `trancherErreurs` (action → error code), and in `cliquer` ['@saisir', attribute, value, text] types in a field. Prints a JSON of what the page shows and of the tool calls it made.
 // The page as the app runs it (option B, Q13): the shell (page-epinglee.html) asks the connector's `gabarit` tool for
 // the served code (page-servie.html), then runs it in a <script> filled by textContent. The file given is either one;
 // the other is taken next to it, or from the plugin's assets. `gabaritErreur` (an error code) or `gabaritVide` (an
@@ -52,6 +52,8 @@ const mcp = {
     if (outil === 'decider' && entree.deciderErreur) { const e = new Error('refusé'); e.code = entree.deciderErreur; throw e; }
     if (outil === 'repondre' && entree.repondreErreur) { const e = new Error('session partie'); e.code = entree.repondreErreur; throw e; }
     if (outil === 'ouvrir' && entree.ouvrirErreur) { const e = new Error('échec'); e.code = entree.ouvrirErreur; throw e; }
+    if (outil === 'conflits_trancher' && (entree.trancherErreurs || {})[args.action]) { const e = new Error('refusé'); e.code = entree.trancherErreurs[args.action]; throw e; }
+    if (outil === 'conflits_trancher') return { payload: (entree.trancher || {})[args.action] || { ok: true, a_la_main: [] } };
     if (outil === 'attentes') return { payload: entree.attentes || { actif: false, attentes: [] } };
     if (outil === 'repondre' && entree.repondre) return { payload: entree.repondre };
     if (outil === 'projet') return { payload: entree.projet || { introuvable: true } };
@@ -113,7 +115,9 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
   const tableauAvant = (els.boite || {}).innerHTML || '';
   const projetsAvant = (els.projets || {}).innerHTML || '';
   const matinAvant = (els.matin || {}).innerHTML || '';
-  for (const [attr, valeur] of entree.cliquer || []) {
+  for (const [attr, valeur, champ, texte] of entree.cliquer || []) {
+    // ['@saisir', data attribute, value, typed text]: an input event on a field (the comment of a conflict), in turn.
+    if (attr === '@saisir') { for (const fn of ecoutes.input || []) fn({ target: { value: texte, getAttribute: (a) => (a === valeur ? champ : null) } }); continue; }
     const bouton = { tagName: 'BUTTON', disabled: false, innerHTML: '', textContent: '',
       getAttribute: (a) => (a === attr ? valeur : (entree.attributs || {})[a] || null), closest: () => null,
       matches: () => false };

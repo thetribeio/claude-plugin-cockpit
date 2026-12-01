@@ -260,7 +260,7 @@ class AuthorizationSwitch(unittest.TestCase):
         self.assertFalse(s['pageToolsCurrent'])
         self.assertIn('republish_page', s['todo'])
         self.run_quiet(i.record_page, PAGE)
-        self.assertEqual(self.state()['pageTools'], ['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire', 'gabarit'])
+        self.assertEqual(self.state()['pageTools'], ['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire', 'conflits_trancher', 'gabarit'])
         s = self.status_on_a_mac()
         self.assertTrue(s['pageToolsCurrent'])
         self.assertNotIn('republish_page', s['todo'])

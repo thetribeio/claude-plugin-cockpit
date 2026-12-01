@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import re
+import resource
 import subprocess
 import tempfile
 import time
@@ -139,12 +140,16 @@ class Base(unittest.TestCase):
         self.assertRegex(outil, f'^(?:{matcher})$', 'the hook is not registered for this tool')
         payload = {'session_id': session, 'cwd': str(cwd or self.studio), 'hook_event_name': evenement,
                    'transcript_path': str(self.transcript), 'tool_name': outil, 'tool_input': entree}
-        t = time.monotonic()
+        avant = resource.getrusage(resource.RUSAGE_CHILDREN)
         r = subprocess.run(['bash', '-c', cmd], env=env or self.env(), input=json.dumps(payload), capture_output=True,
                            text=True, timeout=20)
+        apres = resource.getrusage(resource.RUSAGE_CHILDREN)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, '')
-        return (r.stdout, time.monotonic() - t) if duree else r.stdout
+        # duree = CPU time of the hook (user + system), not the wall clock: a loaded Mac stretches the wall clock by 3 to
+        # 10 times without the hook doing more work, and this test only guards against the hook getting heavier.
+        cpu = (apres.ru_utime - avant.ru_utime) + (apres.ru_stime - avant.ru_stime)
+        return (r.stdout, cpu) if duree else r.stdout
 
     def etat(self, session='s1'):
         p = self.parc / 'conflits-chaud' / f'{session}.json'
@@ -481,11 +486,13 @@ class LArretAvantDEcrireDehors(Base):
         self.assertGreater(len(texte), 650_000)
         self.chemin.write_text(texte, encoding='utf-8')
         self.ticket.write_text(TICKET_REMISE * 40, encoding='utf-8')
-        sortie, duree = self.pousser(duree=True)
-        self.assertLess(duree, 2.0)
-        _, duree = self.lancer('PostToolUse', 'conflits_chaud.py', 'Read',
-                               {'file_path': str(self.dossier1 / 'fiche-epic' / 'fiche-epic.md')}, duree=True)
-        self.assertLess(duree, 2.0)
+        # CPU time of the hook, median of 3 runs: about 0.34 s (stop before writing) and 0.21 s (hot question) on an idle
+        # Mac, about twice that on a loaded one. A hook that rescans the register for each case would be far above 2.0 s.
+        lire = {'file_path': str(self.dossier1 / 'fiche-epic' / 'fiche-epic.md')}
+        essais = [self.pousser(duree=True)[1] for _ in range(3)]
+        self.assertLess(sorted(essais)[1], 2.0, essais)
+        essais = [self.lancer('PostToolUse', 'conflits_chaud.py', 'Read', lire, duree=True)[1] for _ in range(3)]
+        self.assertLess(sorted(essais)[1], 2.0, essais)
 
 
 if __name__ == '__main__':

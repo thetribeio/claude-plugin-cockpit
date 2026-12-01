@@ -237,7 +237,8 @@ class Page(unittest.TestCase):
         vue = {'dossier': self.A, 'nom': 'Projet Alpha', 'genere': 0, 'questions': [], 'anciennes': [], 'sujets': [],
                'tiers': [], 'journal': [], 'conflits': c}
         payload = {'lignes': [], 'projets': [{'studio': 'Projet Alpha', 'dossier': self.A, 'nom': 'Projet Alpha'}],
-                   'projet': vue, 'cliquer': [['data-projet', self.A], ['data-vue-conflits', 'conflits']]}
+                   'projet': vue, 'cliquer': [['data-projet', self.A], ['data-vue-conflits', 'conflits'],
+                              ['data-conflit-replier', 'journal'], ['data-conflit-replier', 'attente']]}
         with tempfile.TemporaryDirectory() as d:
             data = pathlib.Path(d) / 'payload.json'
             data.write_text(json.dumps(payload, ensure_ascii=False))
@@ -262,9 +263,9 @@ class Page(unittest.TestCase):
     def test_a_case_not_settled_is_listed_as_not_settled_not_under_tranche(self):
         html = self.run_page(en_attente=[{'sujet': 'Présentation en cinq cartes', 'date': '19/11/2026', 'note': 'pas tranchée'}],
                              journal=[], tranches=0)['projetConflits']
-        self.assertIn('<h3>Pas encore tranché</h3>', html)
+        self.assertIn('Pas encore tranché <span class="n">(1)</span>', html)
         self.assertIn('<strong>Présentation en cinq cartes</strong>', html)
-        self.assertNotIn('<h3>Tranché</h3>', html)
+        self.assertNotIn('>Tranché <span', html)
         self.assertNotIn('Aucun conflit', html)
 
     def test_the_open_question_has_its_text_options_and_a_button_to_its_session(self):
@@ -277,7 +278,6 @@ class Page(unittest.TestCase):
         self.assertIn('<small>Écran d’attente · Historique</small>', html)
         self.assertIn('data-sid="' + TRI + '"', html)
         self.assertIn('Répondre dans « Alpha · Nettoyage » ↗', html)
-        self.assertIn('Lecture seule : tu réponds dans la session indiquée, une décision à la fois.', html)
         self.assertNotIn('tu tranches dans la session des conflits', html)
         self.assertEqual(html.count('Tri en cours dans'), 1)     # the active session asks: no second line for it
 

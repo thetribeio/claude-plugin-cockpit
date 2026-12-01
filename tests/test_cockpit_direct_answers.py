@@ -472,7 +472,7 @@ class Connector(WithConnector):
             self.m.traiter({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'attentes', 'arguments': {}}})
         listed, called, listed_waits = [json.loads(l) for l in buf.getvalue().splitlines()]
         tools = {t['name']: t for t in listed['result']['tools']}
-        self.assertEqual(sorted(tools), ['attentes', 'autorisations', 'clore', 'conflits_juger', 'decider', 'gabarit', 'lignes', 'lire', 'matin_ecrire', 'ouvrir', 'projet', 'repondre', 'slack_juger', 'slack_ouvertes'])
+        self.assertEqual(sorted(tools), ['attentes', 'autorisations', 'clore', 'conflits_juger', 'conflits_trancher', 'decider', 'gabarit', 'lignes', 'lire', 'matin_ecrire', 'ouvrir', 'projet', 'repondre', 'slack_juger', 'slack_ouvertes'])
         self.assertIs(tools['repondre']['annotations']['readOnlyHint'], False)
         self.assertIs(tools['lire']['annotations']['readOnlyHint'], True)   # « Lire » writes nothing
         self.assertIs(tools['attentes']['annotations']['readOnlyHint'], True)

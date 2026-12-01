@@ -1,0 +1,332 @@
+<title>__TITRE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one sticky sorting bar (counts that filter, « Tout accepter »), then cards grouped by epic, one column. */
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --line: #dde1e8; --ink: #1b2230; --muted: #5d6778;
+  --accent: #2456c9; --accent-ink: #ffffff;
+  --client: #2456c9; --client-bg: #e8eefc;
+  --seance: #a15c00; --seance-bg: #fdf0dc;
+  --pm: #6b3fb8; --pm-bg: #f0e9fb;
+  --ecartee: #5d6778; --ecartee-bg: #eceef2;
+  --warn: #b4361f; --ok: #1e7a4c;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12161d; --surface: #1a2029; --line: #2c3442; --ink: #e6e9ef; --muted: #9aa4b5;
+  --accent: #7fa2ff; --accent-ink: #0d1220;
+  --client: #8fb0ff; --client-bg: #1d2a47; --seance: #f0b55c; --seance-bg: #3a2a12;
+  --pm: #c3a3ff; --pm-bg: #2c2242; --ecartee: #a3acbb; --ecartee-bg: #262c36;
+  --warn: #ff8a73; --ok: #5fd39a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12161d; --surface: #1a2029; --line: #2c3442; --ink: #e6e9ef; --muted: #9aa4b5;
+  --accent: #7fa2ff; --accent-ink: #0d1220;
+  --client: #8fb0ff; --client-bg: #1d2a47; --seance: #f0b55c; --seance-bg: #3a2a12;
+  --pm: #c3a3ff; --pm-bg: #2c2242; --ecartee: #a3acbb; --ecartee-bg: #262c36;
+  --warn: #ff8a73; --ok: #5fd39a; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 860px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+header.bar .wrap { padding-block: 14px 12px; display: grid; gap: 10px; }
+.tete { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+h1 { font: 600 1.25rem/1.2 var(--f-display); margin: 0; text-wrap: balance; }
+.avancement { color: var(--muted); font-variant-numeric: tabular-nums; }
+.filtres { display: flex; flex-wrap: wrap; gap: 6px; }
+.filtre { font: 500 .85rem var(--f-body); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 4px 11px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.filtre[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button.primaire { font: 600 .9rem var(--f-body); background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button.primaire:disabled { opacity: .55; cursor: default; }
+.note { color: var(--muted); font-size: .85rem; }
+.alerte { color: var(--warn); font-size: .88rem; }
+main .wrap { padding-block: 18px 48px; display: grid; gap: 26px; }
+section.epic { display: grid; gap: 12px; }
+section.epic h2 { font: 600 1rem/1.3 var(--f-display); margin: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+section.epic h2 .n { color: var(--muted); font: 400 .85rem var(--f-body); }
+article.carte { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; border-left: 4px solid var(--line); }
+article.carte[data-sortie="client"] { border-left-color: var(--client); }
+article.carte[data-sortie="seance"] { border-left-color: var(--seance); }
+article.carte[data-sortie="pm"] { border-left-color: var(--pm); }
+article.carte[data-sortie="ecartee"] { border-left-color: var(--ecartee); }
+article.carte.propose { border-left-style: dashed; }
+.ligne1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.code { font: 500 .75rem var(--f-mono); color: var(--muted); }
+.genre { font: 500 .72rem var(--f-body); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+h3 { font: 600 1rem/1.35 var(--f-body); margin: 0; flex: 1 1 260px; min-width: 0; }
+.q, .prop { margin: 0; overflow-wrap: anywhere; }
+.prop { color: var(--muted); }
+.prop b, .q b { color: var(--ink); font-weight: 600; }
+.deja { font-size: .88rem; background: var(--ecartee-bg); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
+.deja.partielle { background: var(--seance-bg); }
+.meme { font-size: .85rem; color: var(--muted); }
+.meme summary { cursor: pointer; }
+.meme ul { margin: 4px 0 0; padding-left: 18px; }
+.sorties { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+.sortie { font: 500 .88rem var(--f-body); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+.sortie:hover { border-color: var(--muted); }
+.sortie[aria-pressed="true"][data-v="client"] { background: var(--client-bg); border-color: var(--client); color: var(--client); }
+.sortie[aria-pressed="true"][data-v="seance"] { background: var(--seance-bg); border-color: var(--seance); color: var(--seance); }
+.sortie[aria-pressed="true"][data-v="pm"] { background: var(--pm-bg); border-color: var(--pm); color: var(--pm); }
+.sortie[aria-pressed="true"][data-v="ecartee"] { background: var(--ecartee-bg); border-color: var(--ecartee); color: var(--ecartee); }
+.propose .sortie[aria-pressed="true"] { border-style: dashed; }
+.sous { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sous .sortie { font-size: .82rem; padding: 4px 10px; }
+.sous .sortie[aria-pressed="true"] { background: var(--seance-bg); border-color: var(--seance); color: var(--seance); }
+.sous.choix .sortie[aria-pressed="true"] { background: var(--pm-bg); border-color: var(--pm); color: var(--pm); }
+input.libelle, textarea.reponse { font: .9rem var(--f-body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; min-width: 0; }
+input.libelle { flex: 1 1 180px; }
+textarea.reponse { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; }
+.etat { font-size: .8rem; color: var(--muted); }
+.etat.ok { color: var(--ok); }
+.etat.manque { color: var(--warn); }
+button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vide { color: var(--muted); text-align: center; padding: 30px 0; }
+@media (prefers-reduced-motion: no-preference) { article.carte { transition: border-color .15s; } }
+</style>
+
+<header class="bar">
+  <div class="wrap">
+    <div class="tete">
+      <h1 id="titre">__TITRE__</h1>
+      <span class="avancement" id="avancement">Chargement du tri…</span>
+    </div>
+    <div class="filtres" id="filtres" role="group" aria-label="Filtrer les cartes"></div>
+    <div class="actions">
+      <button class="primaire" id="tout" type="button">Tout accepter</button>
+      <span class="note" id="note">Le tri proposé (pointillés) s'enregistre carte par carte, ou d'un coup avec « Tout accepter ». Rien ne part chez le client.</span>
+    </div>
+    <div class="alerte" id="alerte" hidden></div>
+  </div>
+</header>
+
+<main><div class="wrap" id="liste"></div></main>
+
+<script id="donnees" type="application/json">__DONNEES__</script>
+<script>
+(function () {
+  const D = JSON.parse(document.getElementById('donnees').textContent);
+  const C = D.candidates;
+  const LIB = { client: 'Client', seance: 'Séance', pm: 'Je tranche', ecartee: 'Écartée' };
+  const SEANCES = [['affinage', 'Affinage'], ['3 amigos', '3 amigos'], ['copil', 'COPIL'], ['autre', 'Autre']];
+  const tri = {};            // id -> stored row (from the page's database)
+  const pending = {};        // id -> local edits not yet written
+  let db = null, filtre = 'tout', charge = false;
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const k in props || {}) {
+      if (k === 'text') e.textContent = props[k];
+      else if (k === 'class') e.className = props[k];
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), props[k]);
+      else e.setAttribute(k, props[k]);
+    }
+    for (const x of kids || []) if (x) e.append(x);
+    return e;
+  }
+  function propose(c) {
+    return c.deja && c.deja.tranchee && !c.deja.partielle ? 'ecartee' : 'client';
+  }
+  function ligne(c) {      // the row as it stands: stored, edited, or proposed
+    const r = Object.assign({}, tri[c.id] || { sortie: propose(c) }, pending[c.id] || {});
+    return r;
+  }
+  function stocke(c) { return !!tri[c.id] || !!pending[c.id]; }
+  function manque(c, r) {
+    if (r.sortie === 'seance' && !r.seance) return 'choisis la séance';
+    if (r.sortie === 'seance' && r.seance === 'autre' && !(r.seance_libelle || '').trim()) return 'nomme la séance';
+    if (r.sortie === 'pm' && c.type === 'conflit' && !r.choix) return 'choisis la valeur qui vaut';
+    if (r.sortie === 'pm' && c.type === 'question' && !(r.reponse || '').trim()) return 'écris ta réponse';
+    return '';
+  }
+
+  // ---- writing: one write at a time per card, whole row
+  const enVol = {}, encore = {};
+  async function ecrire(id) {
+    if (!db) return;
+    if (enVol[id]) { encore[id] = true; return; }
+    enVol[id] = true;
+    try {
+      do {
+        encore[id] = false;
+        const r = Object.assign({}, tri[id] || {}, pending[id] || {});
+        const propre = { sortie: r.sortie, maj: new Date().toISOString() };
+        if (r.sortie === 'seance') { propre.seance = r.seance || ''; if (r.seance === 'autre') propre.seance_libelle = (r.seance_libelle || '').trim(); }
+        if (r.sortie === 'pm') { propre.reponse = (r.reponse || '').trim(); if (r.choix) propre.choix = r.choix; }
+        await db.doc('tri/' + id).set(propre);
+        tri[id] = propre;
+        if (!encore[id]) delete pending[id];
+      } while (encore[id]);
+      majCarte(id);
+    } catch (e) {
+      montrerAlerte("Une carte ne s'est pas enregistrée (" + (e && e.code ? e.code : 'erreur') + ") : reclique dessus dans un instant.");
+    } finally { enVol[id] = false; }
+    compter();
+  }
+  const minuteurs = {};
+  function plusTard(id) { clearTimeout(minuteurs[id]); minuteurs[id] = setTimeout(() => ecrire(id), 800); }
+  function changer(id, patch, tout_de_suite) {
+    pending[id] = Object.assign({}, pending[id] || {}, patch);
+    majCarte(id); compter();
+    tout_de_suite ? ecrire(id) : plusTard(id);
+  }
+
+  // ---- rendering
+  function bouton(v, label, presse, onclick, cls) {
+    return el('button', { type: 'button', class: cls || 'sortie', 'data-v': v, 'aria-pressed': presse ? 'true' : 'false', text: label, onclick });
+  }
+  function carte(c) {
+    const a = el('article', { class: 'carte', id: 'c-' + c.id });
+    a.append(el('div', { class: 'ligne1' }, [
+      el('span', { class: 'genre', text: c.type === 'conflit' ? 'Conflit' : 'Question ouverte' }),
+      el('h3', { text: c.titre }),
+      el('span', { class: 'code', text: c.id }),
+    ]));
+    if (c.question) a.append(el('p', { class: 'q', text: c.question }));
+    if (c.proposition) a.append(el('p', { class: 'prop' }, [el('b', { text: c.type === 'conflit' ? 'Valeur récente : ' : 'Proposition : ' }), document.createTextNode(c.proposition)]));
+    if (c.destinataire === 'inconnu') a.append(el('p', { class: 'note', text: "Aucun destinataire écrit dans le Studio : à toi de dire si elle va au client." }));
+    if (c.deja && c.deja.tranchee) {
+      const t = (c.deja.partielle ? 'En partie tranchée' : 'Déjà tranchée') + (c.deja.ref ? ' (' + c.deja.ref + ')' : '') + ' : ' + c.deja.motif;
+      a.append(el('div', { class: 'deja' + (c.deja.partielle ? ' partielle' : ''), text: t }));
+    }
+    if (c.doublons && c.doublons.length) {
+      const ul = el('ul');
+      c.doublons.forEach(d => ul.append(el('li', { text: d.titre + ' (' + d.id + ')' })));
+      a.append(el('details', { class: 'meme' }, [el('summary', { text: 'Même sujet : ' + c.doublons.length + (c.doublons.length > 1 ? ' autres, triées avec elle' : ' autre, triée avec elle') }), ul]));
+    }
+    a.append(el('div', { class: 'sorties', role: 'group', 'aria-label': 'Sortie' }));
+    a.append(el('div', { class: 'detail' }));
+    a.append(el('div', { class: 'etat' }));
+    return a;
+  }
+  function majCarte(id) {
+    const c = C.find(x => x.id === id), a = document.getElementById('c-' + id);
+    if (!c || !a) return;
+    const r = ligne(c), st = stocke(c);
+    a.dataset.sortie = r.sortie;
+    a.classList.toggle('propose', !st);
+    const s = $('.sorties', a); s.replaceChildren();
+    for (const v of ['client', 'seance', 'pm', 'ecartee'])
+      s.append(bouton(v, LIB[v], r.sortie === v, () => changer(id, { sortie: v }, v !== 'pm')));
+    const d = $('.detail', a);
+    const garde = d.dataset.pour === r.sortie + (r.seance === 'autre' ? '-autre' : '');
+    if (!garde) {
+      d.replaceChildren(); d.dataset.pour = r.sortie + (r.seance === 'autre' ? '-autre' : '');
+      if (r.sortie === 'seance') {
+        const sous = el('div', { class: 'sous', role: 'group', 'aria-label': 'Séance' });
+        SEANCES.forEach(([v, l]) => sous.append(bouton(v, l, r.seance === v, () => changer(id, { seance: v }, v !== 'autre'))));
+        if (r.seance === 'autre') {
+          const inp = el('input', { class: 'libelle', id: 'lib-' + id, type: 'text', placeholder: 'Laquelle ? (visio, Slack, maquettes…)', 'aria-label': 'Nom de la séance' });
+          inp.value = r.seance_libelle || '';
+          inp.addEventListener('input', () => changer(id, { seance_libelle: inp.value }));
+          inp.addEventListener('blur', () => { if (pending[id]) ecrire(id); });
+          sous.append(inp);
+        }
+        d.append(sous);
+      } else if (r.sortie === 'pm') {
+        if (c.type === 'conflit') {
+          const ch = el('div', { class: 'sous choix', role: 'group', 'aria-label': 'Valeur qui vaut' });
+          ch.append(bouton('remplacer', 'La valeur récente vaut', r.choix === 'remplacer', () => changer(id, { choix: 'remplacer' }, true)));
+          ch.append(bouton('garder', "L'ancienne reste", r.choix === 'garder', () => changer(id, { choix: 'garder' }, true)));
+          d.append(ch);
+        }
+        const ta = el('textarea', { class: 'reponse', id: 'rep-' + id, placeholder: c.type === 'conflit' ? 'Ta raison, si tu veux la garder (facultatif)' : 'Ta réponse, telle qu\'elle sera notée sous la question', 'aria-label': 'Ta réponse' });
+        ta.value = r.reponse || '';
+        ta.addEventListener('input', () => changer(id, { reponse: ta.value }));
+        ta.addEventListener('blur', () => { if (pending[id]) ecrire(id); });
+        d.append(ta);
+      }
+    } else {
+      d.querySelectorAll('.sous > button').forEach(b => {
+        const v = b.dataset.v;
+        b.setAttribute('aria-pressed', (r.sortie === 'seance' ? r.seance === v : r.choix === v) ? 'true' : 'false');
+      });
+    }
+    const e = $('.etat', a), m = manque(c, r);
+    e.className = 'etat' + (m ? ' manque' : st && tri[id] && !pending[id] ? ' ok' : '');
+    e.textContent = m ? 'À compléter : ' + m + '.' : !st ? 'Proposé, pas encore enregistré.' : pending[id] ? 'Enregistrement…' : 'Enregistré.';
+    if (filtre !== 'tout') a.hidden = !visible(c);
+  }
+  function visible(c) {
+    if (filtre === 'tout') return true;
+    if (filtre === 'atrier') return !stocke(c);
+    return stocke(c) && ligne(c).sortie === filtre;
+  }
+  function compter() {
+    const n = { tout: C.length, atrier: 0, client: 0, seance: 0, pm: 0, ecartee: 0 };
+    let incomplets = 0;
+    for (const c of C) {
+      if (!stocke(c)) { n.atrier++; continue; }
+      const r = ligne(c); n[r.sortie]++;
+      if (manque(c, r)) incomplets++;
+    }
+    const f = $('#filtres'); f.replaceChildren();
+    [['tout', 'Toutes'], ['atrier', 'À trier'], ['client', 'Client'], ['seance', 'Séance'], ['pm', 'Je tranche'], ['ecartee', 'Écartée']]
+      .forEach(([v, l]) => f.append(el('button', { type: 'button', class: 'filtre', 'aria-pressed': filtre === v ? 'true' : 'false', text: l + ' · ' + n[v],
+        onclick: () => { filtre = v; compter(); C.forEach(c => { const a = document.getElementById('c-' + c.id); if (a) a.hidden = !visible(c); }); } })));
+    const tries = C.length - n.atrier;
+    $('#avancement').textContent = charge ? tries + ' triées sur ' + C.length + (incomplets ? ' · ' + incomplets + ' à compléter' : '') : 'Chargement du tri…';
+    $('#tout').disabled = !db || !charge || n.atrier === 0;
+  }
+  function montrerAlerte(t) { const a = $('#alerte'); a.textContent = t; a.hidden = !t; }
+
+  function construire() {
+    const liste = $('#liste');
+    if (!C.length) { liste.append(el('p', { class: 'vide', text: 'Aucune question à trier.' })); return; }
+    const groupes = new Map();
+    for (const c of C) { const k = c.epic || ''; if (!groupes.has(k)) groupes.set(k, []); groupes.get(k).push(c); }
+    const cles = [...groupes.keys()].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y));
+    for (const k of cles) {
+      const g = groupes.get(k);
+      const titre = k ? k + (D.epics[k] ? ' · ' + D.epics[k] : '') : 'Sans epic';
+      const s = el('section', { class: 'epic' }, [el('h2', {}, [document.createTextNode(titre), el('span', { class: 'n', text: g.length + (g.length > 1 ? ' questions' : ' question') })])]);
+      g.forEach(c => s.append(carte(c)));
+      liste.append(s);
+    }
+    C.forEach(c => majCarte(c.id));
+    compter();
+  }
+
+  $('#tout').addEventListener('click', async () => {
+    const b = $('#tout'); b.disabled = true;
+    const a_faire = C.filter(c => !stocke(c));
+    let k = 0, i = 0;
+    a_faire.forEach(c => { pending[c.id] = { sortie: propose(c) }; });
+    compter();
+    // different cards are different documents: six writes in flight, one per card
+    async function suivante() {
+      while (i < a_faire.length) {
+        const c = a_faire[i++];
+        await ecrire(c.id);
+        b.textContent = 'Enregistrement… ' + (++k) + '/' + a_faire.length;
+      }
+    }
+    await Promise.all(Array.from({ length: 6 }, suivante));
+    b.textContent = 'Tout accepter';
+    compter();
+  });
+
+  construire();
+  (async () => {
+    db = window.claude && window.claude.use ? await window.claude.use('db') : null;
+    if (!db) {
+      charge = true; compter();
+      montrerAlerte("Ton tri ne peut pas s'enregistrer ici : ouvre la page dans claude.ai, connecté avec ton compte.");
+      return;
+    }
+    const minuteur = setTimeout(() => montrerAlerte("Le tri enregistré ne répond pas encore : attends un instant avant de trier."), 10000);
+    db.collection('tri').onSnapshot(snap => {
+      for (const k of Object.keys(tri)) delete tri[k];      // the whole stored sort, a deleted row included
+      for (const d of snap.docs) { const x = d.data(); if (x && x.sortie) tri[d.id] = x; }
+      if (!snap.metadata.fromCache) { clearTimeout(minuteur); montrerAlerte(''); }
+      charge = true;
+      C.forEach(c => majCarte(c.id)); compter();
+    }, e => { clearTimeout(minuteur); charge = true; compter(); montrerAlerte("Le tri enregistré ne se lit pas (" + (e && e.code || 'erreur') + ")."); });
+  })();
+})();
+</script>

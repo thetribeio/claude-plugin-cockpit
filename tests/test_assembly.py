@@ -258,14 +258,16 @@ class NoOutsideDependency(unittest.TestCase):
                          if self.TRIBE.search(line)]
         self.assertEqual(findings, [])
 
-    def test_the_skills_are_the_four_announced(self):
+    def test_the_skills_are_the_five_announced(self):
         self.assertEqual(sorted(p.parent.name for p in (ROOT / 'skills').glob('*/SKILL.md')),
-                         ['conflits', 'conflits-rattrapage', 'mon-studio', 'point'])
+                         ['conflits', 'conflits-rattrapage', 'mon-studio', 'point', 'questions-client'])
         allowed = (ROOT / '.github' / 'auto-invocable-skills').read_text(encoding='utf-8')
         self.assertNotRegex(allowed, r'(?m)^mon-studio\b')
         # 2026-11-27: /cockpit:conflits treats the open cases, free; only the paid survey stays locked.
         self.assertRegex(allowed, r'(?m)^conflits\s')
         self.assertNotRegex(allowed, r'(?m)^conflits-rattrapage\b')
+        # 2026-11-30: questions-client has only its survey (step 1 of 4): typed by the PM until Eric decides otherwise.
+        self.assertNotRegex(allowed, r'(?m)^questions-client\b')
 
 
 class InstallCarriesTheMove(unittest.TestCase):

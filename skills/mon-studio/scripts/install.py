@@ -59,7 +59,7 @@ Answering an authorization from the page is off by default, and nothing here tur
     switch decoupe-seuil <tokens>          decoupe_seuil_tokens, the heavy-session hook's threshold (300000 by default)
     switch regle <name> on|off             an optional rule of regles/optionnelles (heures-publication)
     switch rangement on|off                rangement_auto: finished one-action sessions archived (on by default)
-    switch rangement-heures <n>            rangement_heures: hours without activity before archiving (24 by default)
+    switch rangement-heures <n>            rangement_heures: hours without activity before archiving (2 by default, 24 until 0.3.34)
     switch rangement-propose on|off        rangement_propose: once a day, a top-level session of the app ends its
                                            answer with « Qn · Ranger N sessions finies ? » (on by default)
     switch rangement-sans-demander on|off  rangement_sans_demander: the trial of a standing agreement, the session
@@ -232,13 +232,16 @@ FORMER_RULES = ['Bash(python3 ~/Mon\\ Studio/.parc/matin.py ecrire)']
 # have been denied since early November). It is part of the base installation, with no switch: a protection. `apply`
 # adds the missing ones after a dated copy and records in cockpit.json (`refus_poses`) the ones it added itself;
 # `disable` removes only those, never a rule the PM had already.
-ACTION_TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore']
+# `conflits_trancher` (2026-11-27) settles a conflict from the tab of a project, on a click of the PM: the same refusal.
+ACTION_TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore',
+                'mcp__mon-studio__conflits_trancher']
 APP_CONFIG = APP_SUPPORT / 'claude_desktop_config.json'
 APP_SESSIONS = APP_SUPPORT / 'claude-code-sessions'
 CHANTIERS = MON_STUDIO / 'chantiers'
 CONNECTOR_NAME = 'mon-studio'
 # The connector's tools the page declares (capabilities.mcp): a page declared with fewer is republished with all.
-PAGE_TOOLS = ['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire', 'gabarit']
+PAGE_TOOLS = ['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire',
+              'conflits_trancher', 'gabarit']
 CONNECTOR_PYTHON = '/usr/bin/python3'
 # The Terminal's Claude, which wakes a sleeping session (Q40); the app's own copy has no login usable outside the app.
 TERMINAL_CLAUDE = HOME / '.local' / 'bin' / 'claude'
@@ -911,7 +914,7 @@ def status():
         'controleFinDeTour': state.get('controle_fin_de_tour') is not False,
         'reglageOuverture': state.get('reglage_ouverture') is not False,
         'controleBareme': state.get('controle_bareme') is not False,
-        'rangementHeures': state.get('rangement_heures') or 24,
+        'rangementHeures': state.get('rangement_heures') or 2,
         'decoupeSeuilTokens': state.get('decoupe_seuil_tokens'),
         'reglesOptionnelles': state.get('regles_optionnelles') or [],
         'draftsNoted': (INTERNAL / 'brouillons.json').exists(),
@@ -1052,10 +1055,10 @@ def plan():
         n = len([r for r in ACTION_TOOLS if r not in have])
         lines.append(f'refuserait aux sessions {n} geste{"s" if n > 1 else ""} qui ne sont qu\'à toi, sur la page : répondre à '
                      'une question (repondre), autoriser ou refuser une demande d\'outil (decider), fermer une ligne '
-                     f'(clore) ; une règle de refus ajoutée dans {CLAUDE_SETTINGS} (copie gardée avant, rien d\'autre n\'y '
+                     f'(clore), trancher un conflit (conflits_trancher) ; une règle de refus ajoutée dans {CLAUDE_SETTINGS} (copie gardée avant, rien d\'autre n\'y '
                      'change, « désactive Mon Studio » la retire). La page, elle, continue de les faire')
     elif s['actionsRefusees'] == 'present':
-        lines.append('garderait  le refus aux sessions de répondre, d\'autoriser et de fermer à ta place, déjà dans tes réglages Claude')
+        lines.append('garderait  le refus aux sessions de répondre, d\'autoriser, de fermer et de trancher à ta place, déjà dans tes réglages Claude')
     else:
         lines.append(f'laisserait {CLAUDE_SETTINGS}, illisible : le refus aux sessions de répondre à ta place resterait à poser à la main')
     pages = [m['nom'] for m in s['missingProjectPages']] if PROJETS_JSON.exists() else studios_found()

@@ -201,7 +201,8 @@ class ReadAFile(Base):
         bloc = src[src.index("{'name': 'lire'"):src.index("{'name': 'clore'")]
         self.assertIn("'readOnlyHint': True", bloc)
         install = (ROOT / 'skills' / 'mon-studio' / 'scripts' / 'install.py').read_text(encoding='utf-8')
-        self.assertIn("'clore', 'lire', 'gabarit']", install)
+        outils = install[install.index('PAGE_TOOLS = ['):].split(']')[0]
+        self.assertIn("'lire'", outils)
 
 
 @unittest.skipUnless(shutil.which('node'), "node absent : la page épinglée n'est pas essayée")

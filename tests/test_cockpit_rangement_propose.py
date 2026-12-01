@@ -51,6 +51,9 @@ class Base(unittest.TestCase):
             setattr(rg, nom, val)
             self.addCleanup(setattr, rg, nom, ancien)
         self.parc_dir = parc_dir
+        ancien_jour = rg.JOURNEE
+        rg.JOURNEE = (0, 24)   # NOW falls at night in Paris: the hours of the day have their own tests
+        self.addCleanup(setattr, rg, 'JOURNEE', ancien_jour)
         env = {'MON_STUDIO_APP_SESSIONS': str(self.d / 'app'), 'CLAUDE_CODE_HOST_SESSION_ID': ICI}
         anciens = {k: os.environ.get(k) for k in env}
         os.environ.update(env)

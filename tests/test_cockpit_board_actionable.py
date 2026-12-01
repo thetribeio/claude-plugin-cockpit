@@ -266,10 +266,12 @@ class NoNewTool(unittest.TestCase):
         src = (SCRIPTS / 'mcp_mon_studio.py').read_text(encoding='utf-8')
         page = PAGE.read_text(encoding='utf-8')
         appels = set(re.findall(r'callTool\(SERVEUR, "([a-z_]+)"', page)) | set(re.findall(r'watchTool\(SERVEUR, "([a-z_]+)"', page))
-        self.assertLessEqual(appels, {'lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire'})
+        self.assertLessEqual(appels, {'lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire',
+                                      'conflits_trancher'})
         self.assertEqual(sorted(set(re.findall(r"\{'name': '([a-z_]+)'", src))),
                          sorted(['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore',
-                                 'lire', 'gabarit', 'matin_ecrire', 'conflits_juger', 'slack_juger', 'slack_ouvertes']))
+                                 'lire', 'gabarit', 'matin_ecrire', 'conflits_juger', 'conflits_trancher', 'slack_juger',
+                                 'slack_ouvertes']))
 
 
 @unittest.skipUnless(shutil.which('node'), "node absent : la page épinglée n'est pas essayée")

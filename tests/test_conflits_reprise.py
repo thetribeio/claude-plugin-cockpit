@@ -435,7 +435,8 @@ class Page(unittest.TestCase):
         vue = {'dossier': self.A, 'nom': 'Projet Alpha', 'genere': 0, 'questions': [], 'anciennes': [], 'sujets': [],
                'tiers': [], 'journal': [], 'conflits': c}
         payload = {'lignes': [], 'projets': [{'studio': 'Projet Alpha', 'dossier': self.A, 'nom': 'Projet Alpha'}],
-                   'projet': vue, 'cliquer': [['data-projet', self.A], ['data-vue-conflits', 'conflits']]}
+                   'projet': vue, 'cliquer': [['data-projet', self.A], ['data-vue-conflits', 'conflits'],
+                              ['data-conflit-replier', 'journal'], ['data-conflit-replier', 'attente']]}
         with tempfile.TemporaryDirectory() as d:
             data = pathlib.Path(d) / 'payload.json'
             data.write_text(json.dumps(payload, ensure_ascii=False))
@@ -470,7 +471,7 @@ class Page(unittest.TestCase):
         html = self.run_page(self.base(verification='verifie', dernier_passage='09/11/2026', journal=j, tranches=1))
         self.assertIn('Dernier passage complet le 09/11', html)
         self.assertNotIn('à jour', html)
-        self.assertIn('<h3>Tranché</h3>', html)
+        self.assertIn('Tranché <span class="n">(1)</span>', html)
         self.assertIn('gardé tel quel, le 10/11 par Camille (tranché à la main, repris)', html)
         self.assertIn('On garde le mardi.', html)
         self.assertNotIn('aucun conflit', html)

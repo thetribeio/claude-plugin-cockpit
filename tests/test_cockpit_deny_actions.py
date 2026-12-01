@@ -17,7 +17,8 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'skills' / 'mon-studio' / 'scripts'
-TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore']
+TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore',
+         'mcp__mon-studio__conflits_trancher']  # 2026-11-27: settling a conflict from the tab
 
 
 class DenyActions(unittest.TestCase):
@@ -94,8 +95,9 @@ class DenyActions(unittest.TestCase):
         self.write_settings({'permissions': {'deny': ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider']}})
         self.run_main('apply')
         self.assertEqual(self.settings()['permissions']['deny'],
-                         ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore'])
-        self.assertEqual(self.state()['refus_poses'], ['mcp__mon-studio__clore'])
+                         ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore',
+                          'mcp__mon-studio__conflits_trancher'])
+        self.assertEqual(self.state()['refus_poses'], ['mcp__mon-studio__clore', 'mcp__mon-studio__conflits_trancher'])
         self.run_main('disable')
         self.assertEqual(self.settings()['permissions']['deny'],
                          ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider'])
@@ -137,7 +139,7 @@ class DenyActions(unittest.TestCase):
         self.assertNotIn('refus_poses', self.state())
 
     def test_plan_announces_it_and_status_asks_for_it(self):
-        self.assertTrue(any('refuserait aux sessions 3 gestes' in l for l in self.i.plan()))
+        self.assertTrue(any('refuserait aux sessions 4 gestes' in l for l in self.i.plan()))
         self.assertEqual(self.i.status()['actionsRefusees'], 'missing')
         self.run_main('apply')
         self.assertTrue(any('garderait  le refus aux sessions' in l for l in self.i.plan()))
@@ -145,7 +147,7 @@ class DenyActions(unittest.TestCase):
         s = self.i.status()
         self.assertEqual(s['actionsRefusees'], 'missing')
         self.assertIn('refuse_actions', s['todo'])
-        self.write_settings({'permissions': {'deny': TOOLS[:2]}})
+        self.write_settings({'permissions': {'deny': TOOLS[:3]}})
         self.assertTrue(any('refuserait aux sessions 1 geste ' in l for l in self.i.plan()))
 
     def test_apply_does_not_pose_the_allow_rules_without_the_flag(self):

@@ -10,6 +10,7 @@ for letter. Nothing here may write anything that format does not read back:
 - a new case is only appended at the end of the file; an existing case is never rewritten nor moved, except its
   `État` line and one exception (« Conflits à chaud », 0.3.32): its two optional lines `Epic` and `Attend` may be
   inserted, replaced or removed (`rattacher_cas`), in place or right before `État`; nothing else of the case changes;
+  Settling and commenting from Mon Studio's tab (FACULTATIFS, `changer_champs`) may also write its optional fields.
 - a case whose required field is missing or malformed is reported as unreadable, the others are still read;
 - dates are DD/MM/YYYY in the file; a reader converts to ISO itself when it needs to.
 
@@ -58,8 +59,8 @@ CHAMP = re.compile(r'^- \*\*(.+?)\*\* : ')
 # does not know them still reads the case. A case without « Niveau » is a real decision (never pre-answered without an
 # opinion); a « Raisons » line makes it one whatever « Niveau » says; « Recommandé » absent or unknown is « à confirmer
 # avec le client ».
-FACULTATIFS = ('Niveau', 'Recommandé', 'Pourquoi', 'Contexte', 'Raisons', 'Ajouté par', 'Epic', 'Attend', 'Réponse',
-               'Tranché dans')
+FACULTATIFS = ('Niveau', 'Recommandé', 'Pourquoi', 'Contexte', 'Options expliquées', 'Raisons', 'Ajouté par', 'Epic',
+               'Attend', 'Réponse', 'Tranché dans', 'Commentaire du PM', 'Reprise', 'Reformulé le')
 # « Epic » (« EP-nnn · Créer un site », or « transverse »: the subject the case belongs to, to be asked at the moment
 # that subject is worked) and « Attend » (« client »: the case waits for the client, not for the PM), 2026-11-29. Both
 # are absent until the case is attached; absent « Attend » means it waits for the PM.
@@ -67,7 +68,24 @@ TRANSVERSE = 'transverse'
 ATTEND = ('client',)
 ID_EPIC = re.compile(r'^(EP-\d+)\b')
 # « Réponse » (the PM's own words, when richer than the choice) and « Tranché dans » (the Studio file where the PM
-# settled it): written by the reprise of decisions settled by hand before the tool (PM, Q12, 2026-11-15).
+# settled it): written by the reprise of decisions settled by hand before the tool (PM, Q12, 2026-11-15), and
+# « Tranché dans : onglet Conflits » when the PM settles a case from Mon Studio's tab (PM, 2026-11-27).
+# Settling from the tab (PM, 2026-11-27): « Commentaire du PM » (repeated, one line each, « JJ/MM/AAAA HH:MM · text »,
+# every comment kept), « Reprise » (« en cours JJ/MM/AAAA HH:MM » while the case is reworded in the background after a
+# comment, « en attente » when that failed: the morning pass retries), « Reformulé le » (JJ/MM/AAAA HH:MM), and
+# « Options expliquées » (what each choice does for this case: « remplacer : … | à confirmer avec le client : … |
+# simple discussion : … »; the « Options » line itself stays the format's fixed one).
+REPETES = ('Commentaire du PM',)
+COMMENTAIRE_MAX = 1000
+SEPARATEUR_OPTIONS = ' | '
+LIBELLES_OPTIONS = {'remplacer': 'Remplacer', 'à confirmer avec le client': 'À confirmer avec le client',
+                    'simple discussion': 'Garder tel quel'}
+DESCRIPTIONS_OPTIONS = {
+    'remplacer': "L'ancienne valeur passe dans « Règles remplacées », marquée partout où elle est écrite.",
+    'à confirmer avec le client': "L'ancienne valeur reste ; la nouvelle est notée à côté, à confirmer avec le client.",
+    'simple discussion': "On ignore la nouvelle information ; l'ancienne valeur reste en vigueur. Le registre garde la trace."}
+REPRISE = re.compile(r'^(en cours|en attente)(?: (\d{2}/\d{2}/\d{4} \d{2}:\d{2}))?$')
+COMMENTAIRE = re.compile(r'^(\d{2}/\d{2}/\d{4}(?: \d{2}:\d{2})?) · (.+)$')
 NIVEAUX = {'évident': 'evident', 'evident': 'evident', 'arbitrage': 'arbitrage'}
 RAISONS = ('texte parti au client', 'argent ou contrat', 'source seulement orale', 'savoir propre au PM')
 AJOUTE_PAR = ('ingestion auto', 'passe hebdomadaire', 'rattrapage', 'relecture', 'reprise')
@@ -266,6 +284,9 @@ def lire(texte):
                 sortie['dernier_passage'] = m.group(1)
             continue
         m = CHAMP.match(ligne)
+        if m and m.group(1) in REPETES:
+            courant['extra'].setdefault(m.group(1), []).append(_une_ligne(ligne[m.end():]))
+            continue
         if m and m.group(1) in FACULTATIFS and m.group(1) not in courant['extra']:
             courant['extra'][m.group(1)] = _une_ligne(ligne[m.end():])
             continue
@@ -293,12 +314,64 @@ def lire_file(extra):
     if raisons:
         niveau = 'arbitrage'
     recommande = (extra.get('Recommandé') or '').strip()
-    return {'niveau': niveau, 'recommande': recommande if recommande in CHOIX else None,
-            'pourquoi': extra.get('Pourquoi') or '', 'contexte': extra.get('Contexte') or '', 'raisons': raisons,
-            'ajoute_par': extra.get('Ajouté par') or '',
-            'epic': epic_de(extra.get('Epic')), 'epic_texte': (extra.get('Epic') or '').strip(),
-            'attend': 'client' if (extra.get('Attend') or '').strip().lower() == 'client' else None,
-            **{k: extra[n] for k, n in (('reponse', 'Réponse'), ('tranche_dans', 'Tranché dans')) if extra.get(n)}}
+    sortie = {'niveau': niveau, 'recommande': recommande if recommande in CHOIX else None,
+              'pourquoi': extra.get('Pourquoi') or '', 'contexte': extra.get('Contexte') or '', 'raisons': raisons,
+              'ajoute_par': extra.get('Ajouté par') or '',
+              'epic': epic_de(extra.get('Epic')), 'epic_texte': (extra.get('Epic') or '').strip(),
+              'attend': 'client' if (extra.get('Attend') or '').strip().lower() == 'client' else None,
+              **{k: extra[n] for k, n in (('reponse', 'Réponse'), ('tranche_dans', 'Tranché dans')) if extra.get(n)}}
+    # Settling from the tab (2026-11-27): only present when written, so that the case read back stays the same.
+    commentaires = [lire_commentaire(x) for x in extra.get('Commentaire du PM') or []]
+    if commentaires:
+        sortie['commentaires'] = [x for x in commentaires if x]
+    reprise = REPRISE.match((extra.get('Reprise') or '').strip())
+    if reprise:
+        sortie['reprise'] = reprise.group(1)
+        if reprise.group(2):
+            sortie['reprise_depuis'] = reprise.group(2)
+    if extra.get('Reformulé le'):
+        sortie['reformule_le'] = extra['Reformulé le']
+    options = lire_options_expliquees(extra.get('Options expliquées'))
+    if options:
+        sortie['options_expliquees'] = options
+    return sortie
+
+
+def lire_commentaire(valeur):
+    """« 27/11/2026 14:32 · text » → {'date', 'texte'}; a line without its date keeps its text, date ''."""
+    valeur = _une_ligne(valeur)
+    if not valeur:
+        return None
+    m = COMMENTAIRE.match(valeur)
+    return {'date': m.group(1), 'texte': m.group(2)} if m else {'date': '', 'texte': valeur}
+
+
+def lire_options_expliquees(valeur):
+    """« remplacer : … | à confirmer avec le client : … | simple discussion : … » → {choice: description}."""
+    sortie = {}
+    for morceau in (valeur or '').split(SEPARATEUR_OPTIONS.strip()):
+        nom, sep, description = morceau.partition(' : ')
+        nom = nom.strip()
+        if sep and nom in CHOIX and description.strip():
+            sortie[nom] = _une_ligne(description)
+    return sortie
+
+
+def texte_options_expliquees(options):
+    """{choice: description} → the « Options expliquées » value, in the order of CHOIX; '' when none."""
+    return SEPARATEUR_OPTIONS.join(f"{c} : {_une_ligne(options[c]).replace('|', '/')}" for c in CHOIX
+                                   if _une_ligne((options or {}).get(c)))
+
+
+def options_du_cas(file):
+    """The three choices of a case for Mon Studio's tab, its recommendation first: [{'choix', 'libelle',
+    'description', 'recommande'}]. The description is the case's own (« Options expliquées ») when written."""
+    file = file or {}
+    rec = file.get('recommande')
+    propres = file.get('options_expliquees') or {}
+    ordre = ([rec] if rec in CHOIX else []) + [c for c in CHOIX if c != rec]
+    return [{'choix': c, 'libelle': LIBELLES_OPTIONS[c], 'description': propres.get(c) or DESCRIPTIONS_OPTIONS[c],
+             'recommande': c == rec} for c in ordre]
 
 
 def epic_de(texte):
@@ -324,6 +397,8 @@ def lignes_file(file):
     for cle, nom in (('pourquoi', 'Pourquoi'), ('contexte', 'Contexte')):
         if _une_ligne(file.get(cle)):
             sortie.append(f"- **{nom}** : {_une_ligne(file[cle])}")
+    if texte_options_expliquees(file.get('options_expliquees')):
+        sortie.append(f"- **Options expliquées** : {texte_options_expliquees(file['options_expliquees'])}")
     if file.get('raisons'):
         sortie.append(f"- **Raisons** : {' ; '.join(_une_ligne(r) for r in file['raisons'])}")
     if _une_ligne(file.get('ajoute_par')):
@@ -336,6 +411,120 @@ def lignes_file(file):
         if _une_ligne(file.get(cle)):
             sortie.append(f"- **{nom}** : {_une_ligne(file[cle])}")
     return sortie
+
+
+# ---------- the optional fields of an existing case (settling from Mon Studio's tab, PM, 2026-11-27)
+
+def _nom_du_champ(ligne):
+    m = CHAMP.match(ligne.rstrip('\r\n'))
+    return m.group(1) if m else None
+
+
+def changer_champs(chemin, cid, champs=None, ajouts=None, si_ouvert=False):
+    """Rewrites optional fields of case `cid`, in place and under the lock: `champs` {name: value | None} replaces each
+    named field's line (None removes it; a new one goes just before the État line); `ajouts` [(name, value)] appends
+    lines of a repeated field (« Commentaire du PM ») after its last one, else before the État line. Only optional
+    fields (FACULTATIFS): the format's fixed fields and every other line stay byte for byte. With `si_ouvert`, a case
+    no longer open is left as it is (returns False). Returns True when something changed. KeyError when the case is
+    absent, ValueError for a field that is not optional or a case without État line, Illisible, Change."""
+    champs, ajouts = dict(champs or {}), list(ajouts or [])
+    for nom in list(champs) + [n for n, _ in ajouts]:
+        if nom not in FACULTATIFS:
+            raise ValueError(f'champ non facultatif : {nom!r}')
+    resultat = {'change': False}
+
+    def etat_de(lignes):
+        return next((i for i, l in enumerate(lignes) if _nom_du_champ(l) == 'État'), None)
+
+    def changer(texte):
+        if texte is None:
+            raise KeyError(cid)
+        lignes = texte.splitlines(keepends=True)
+        bornes = _bornes(lignes, cid)
+        if not bornes:
+            raise KeyError(cid)
+        nl = _fin_de_ligne(texte)
+        debut, fin = bornes
+        bloc = lignes[debut:fin]
+        i_etat = etat_de(bloc)
+        if i_etat is None:
+            raise ValueError(f'{cid} : pas de ligne État')
+        if si_ouvert and not bloc[i_etat].rstrip('\r\n').endswith(' : ouvert'):
+            return None
+        # The last line of a file may lack its newline: lines may move after it, so give it one.
+        garde, places = [], {}
+        for l in bloc:
+            nom = _nom_du_champ(l)
+            if nom in champs:
+                places.setdefault(nom, len(garde))
+                continue                      # replaced below, or removed
+            garde.append(l if l.endswith(('\n', '\r')) else l + nl)
+        neuves = {nom: f'- **{nom}** : {_une_ligne(v)}{nl}' for nom, v in champs.items() if _une_ligne(v)}
+        # A replaced line keeps its place (last first, so that the earlier places hold); a new one goes before État.
+        for nom in sorted((n for n in neuves if n in places), key=lambda n: -places[n]):
+            garde.insert(places[nom], neuves[nom])
+        i_etat = etat_de(garde)
+        garde[i_etat:i_etat] = [neuves[n] for n in FACULTATIFS if n in neuves and n not in places]
+        for nom, v in ajouts:
+            if not _une_ligne(v):
+                continue
+            derniers = [i for i, l in enumerate(garde) if _nom_du_champ(l) == nom]
+            garde.insert(derniers[-1] + 1 if derniers else etat_de(garde), f'- **{nom}** : {_une_ligne(v)}{nl}')
+        if ''.join(garde) == ''.join(bloc) or [l.rstrip('\r\n') for l in garde] == [l.rstrip('\r\n') for l in bloc]:
+            return None
+        nouveau = ''.join(lignes[:debut] + garde + lignes[fin:])
+        if any(x['id'] == cid for x in lire(nouveau)['illisibles']):
+            raise ValueError(f'{cid} : illisible une fois écrit')
+        resultat['change'] = True
+        return nouveau
+    modifier(chemin, changer)
+    return resultat['change']
+
+
+def maintenant_texte(maintenant=None):
+    """« JJ/MM/AAAA HH:MM », local time (CONFLITS_MAINTENANT: an ISO time, for the tests)."""
+    if maintenant is None and os.environ.get('CONFLITS_MAINTENANT'):
+        maintenant = dt.datetime.fromisoformat(os.environ['CONFLITS_MAINTENANT'])
+    if maintenant is None:
+        maintenant = dt.datetime.now()
+    if isinstance(maintenant, (int, float)):
+        maintenant = dt.datetime.fromtimestamp(maintenant)
+    return maintenant.strftime('%d/%m/%Y %H:%M')
+
+
+def instant_du_texte(texte):
+    """« JJ/MM/AAAA HH:MM » → a timestamp, or None."""
+    try:
+        return dt.datetime.strptime(texte or '', '%d/%m/%Y %H:%M').timestamp()
+    except ValueError:
+        return None
+
+
+# ---------- the tickets to correct (PM, 2026-11-27): each case settled « remplacer » joins a queue the morning point
+# reads, until the conflicts session has searched its tickets (tickets.json, « cherches »).
+
+FILE_TICKETS = 'tickets-a-corriger.json'
+
+
+def chemin_file_tickets(studio):
+    return pathlib.Path(studio) / DIR_CONFLITS / FILE_TICKETS
+
+
+def file_tickets(studio, garde=None):
+    """The queue's entries still waiting: settled « remplacer », tickets not searched yet. `garde`: the queue as Mon
+    Studio's snapshot keeps it, when the Studio cannot be read."""
+    try:
+        x = _lire_json(chemin_file_tickets(studio))
+    except Exception:
+        x = None
+    if x is None:
+        x = garde
+    entrees = [e for e in ((x or {}).get('cas') or []) if isinstance(e, dict) and CAS_ID.match(str(e.get('cas') or ''))]
+    try:
+        cherches = set((_lire_json(pathlib.Path(studio) / DIR_CONFLITS / 'tickets.json') or {}).get('cherches') or [])
+    except Exception:
+        cherches = set()
+    return [e for e in entrees if e['cas'] not in cherches]
 
 
 def lire_fichier(chemin):
@@ -913,10 +1102,20 @@ def est_page_jumelle(a, n):
         and n['texte'].lstrip().startswith(('>', '⚠'))
 
 
-def mecanique(c, cas=()):
+def index_des_valeurs(cas):
+    """{(old value, its source, new value, its source): [cases, in the file's order]}: `mecanique` finds a duplicate
+    without going through the whole register for each case (a 1 500-case register took seconds in a hook)."""
+    index = {}
+    for o in cas:
+        index.setdefault(_valeurs(o), []).append(o)
+    return index
+
+
+def mecanique(c, cas=(), index=None):
     """None, or {'genre': 'jumeau' | 'compteur' | 'doublon', 'choix': the answer to apply, 'de': the case a duplicate
     repeats} when the open case `c` is mechanical. `cas`: the register's cases (a duplicate is found among the ones
-    registered before it). A case that waits for the client is never mechanical."""
+    registered before it; `index`: index_des_valeurs(cas), when the caller asks for many cases). A case that waits for
+    the client is never mechanical."""
     f = c.get('file') or {}
     if c.get('etat') != 'ouvert' or f.get('attend'):
         return None
@@ -927,7 +1126,8 @@ def mecanique(c, cas=()):
     if m and m.group(1).strip() == n['source'] and f.get('recommande') == 'remplacer' and not f.get('raisons') \
             and f.get('niveau') == 'evident':
         return {'genre': 'compteur', 'choix': 'remplacer', 'de': None}
-    voisins = [o for o in cas if o['n'] < c['n'] and _valeurs(o) == _valeurs(c)]
+    voisins = [o for o in (index.get(_valeurs(c), ()) if index is not None else cas)
+               if o['n'] < c['n'] and (index is not None or _valeurs(o) == _valeurs(c))]
     if voisins:
         return {'genre': 'doublon', 'choix': 'simple discussion', 'de': voisins[0]['id']}
     return None
@@ -956,7 +1156,8 @@ def repartir(cas, auto=None, groupes=None):
     ouverts = [c for c in cas if c['etat'] == 'ouvert' and c['id'] not in lies]
     client = [c for c in ouverts if c['file']['attend']]
     reste = [c for c in ouverts if not c['file']['attend']]
-    meca = [c for c in reste if auto is not False and mecanique(c, cas)]
+    index = index_des_valeurs(cas) if auto is not False and reste else None
+    meca = [c for c in reste if auto is not False and mecanique(c, cas, index)]
     ids = {c['id'] for c in meca}
     return {'pm': [c for c in reste if c['id'] not in ids], 'client': client, 'mecaniques': meca}
 
@@ -1338,6 +1539,7 @@ def copier_dans_mon_studio(studio, maintenant=None):
              'conflits_reglages': _lire_json(pathlib.Path(studio) / DIR_CONFLITS / 'reglages.json'),
              'conflits_hors_journal': _lire_json(chemin_hors_journal(studio)),
              'conflits_groupes': _lire_json(chemin_groupes(studio)),
+             'conflits_tickets': _lire_json(chemin_file_tickets(studio)),
              'conflits_copie': time.time() if maintenant is None else maintenant}
     for cle in cles:
         entree = tout['dossiers'].get(cle)

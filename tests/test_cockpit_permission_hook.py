@@ -420,7 +420,7 @@ class Connector(ConnectorSetup):
                             'params': {'name': 'decider', 'arguments': {'id': 'b' * 32, 'decision': 'deny'}}})
         listed, called = [json.loads(l) for l in buf.getvalue().splitlines()]
         tools = {t['name']: t for t in listed['result']['tools']}
-        self.assertEqual(sorted(tools), ['attentes', 'autorisations', 'clore', 'conflits_juger', 'decider', 'gabarit', 'lignes', 'lire', 'matin_ecrire', 'ouvrir', 'projet', 'repondre', 'slack_juger', 'slack_ouvertes'])
+        self.assertEqual(sorted(tools), ['attentes', 'autorisations', 'clore', 'conflits_juger', 'conflits_trancher', 'decider', 'gabarit', 'lignes', 'lire', 'matin_ecrire', 'ouvrir', 'projet', 'repondre', 'slack_juger', 'slack_ouvertes'])
         self.assertIs(tools['decider']['annotations']['readOnlyHint'], False)
         self.assertIs(tools['lire']['annotations']['readOnlyHint'], True)   # « Lire » writes nothing
         self.assertIs(tools['autorisations']['annotations']['readOnlyHint'], True)

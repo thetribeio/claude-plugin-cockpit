@@ -66,8 +66,8 @@ class Verdict(unittest.TestCase):
         self.assertIn('attend la réponse', why)
 
     def test_daughter_answered_still_needs_every_other_guard(self):
-        for kw in ({'texte': 'Fait.\n\nJe l’envoie ?'}, {'activite': NOW - 3600}, {'au_tableau': True},
-                   {'dossier_sale': True}, {'filles_en_route': True}, {'epinglee': True}, {'detachee': True},
+        for kw in ({'texte': 'Fait.\n\nJe l’envoie ?'}, {'activite': NOW - 3600}, {'au_tableau': True, 'texte': 'Fait.'},
+                   {'dossier_sale': True}, {'filles_en_route': True}, {'epinglee': True},
                    {'titre': '📬 Alpha'}, {'texte': 'Encore à faire : relire.'}, {'etat': 'main'}):
             self.assertFalse(self.juge(humains=2, repondu=True, **kw)[0], kw)
 
@@ -90,8 +90,10 @@ class Verdict(unittest.TestCase):
     def test_never_exempted_in_the_app(self):
         self.assertFalse(self.juge(exemptee=True)[0])
 
-    def test_never_moved_to_the_top_level(self):
-        self.assertFalse(self.juge(detachee=True)[0])
+    def test_moved_to_the_top_level_follows_the_same_rule(self):
+        # PM, 2026-11-30: until 0.3.34 a daughter moved to the top level (« fil rouge ») was kept for that alone.
+        self.assertTrue(self.juge(detachee=True)[0])
+        self.assertFalse(self.juge(detachee=True, texte='Fait.\n\nJe l’envoie ?')[0])
 
     def test_never_while_working_or_stuck(self):
         for etat in ('travaille', 'suspens', 'erreur', 'main', None):
@@ -109,10 +111,10 @@ class Verdict(unittest.TestCase):
     def test_never_with_an_app_card_question_or_menu(self):
         self.assertFalse(self.juge(carte=True)[0])
         self.assertFalse(self.juge(encadre=True)[0])
-        self.assertFalse(self.juge(besoin=True)[0])
+        self.assertFalse(self.juge(besoin=True, texte='Le lien est vérifié.')[0])
 
     def test_never_when_an_action_is_awaited(self):
-        self.assertFalse(self.juge(prio=2)[0])
+        self.assertFalse(self.juge(prio=2, texte='Le lien est vérifié.')[0])
 
     def test_never_when_gestures_are_handed_to_the_pm(self):
         self.assertFalse(self.juge(texte='Pilote poussé.\n\n**Tes gestes**\n- Faire relire les tickets par le lead dev.')[0])
@@ -122,7 +124,7 @@ class Verdict(unittest.TestCase):
         self.assertFalse(self.juge(texte='Vague faite. Encore à faire : réindexer 3 pages.')[0])
 
     def test_never_with_a_line_on_the_board(self):
-        self.assertFalse(self.juge(au_tableau=True)[0])
+        self.assertFalse(self.juge(au_tableau=True, texte='Le lien est vérifié.')[0])
 
     def test_never_before_the_quiet_hours(self):
         ok, why = self.juge(activite=NOW - 3 * 3600)
@@ -385,7 +387,7 @@ class Hook(unittest.TestCase):
         self.etat({'rangement_heures': 6})
         self.assertEqual(rg.reglages(), (True, 6))
         self.etat({})
-        self.assertEqual(rg.reglages(), (True, 24))
+        self.assertEqual(rg.reglages(), (True, 2))   # 24 until 0.3.34 (PM, 2026-11-30: « peu après »)
 
     def calculer_avec(self, archivees):
         class Parc:

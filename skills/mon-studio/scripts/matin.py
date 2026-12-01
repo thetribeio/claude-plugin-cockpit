@@ -471,6 +471,41 @@ def preparer(maintenant=None):
               'deja_releve': releve, 'comptes_rendus': comptes_rendus,
               'brouillons': brouillons_a_verifier(studios, maintenant)}
     passes_du_jour(studios, maintenant)     # the conflicts pass, launched in the background: nothing for the task
+    tickets = suites_des_conflits(studios, maintenant)
+    if tickets:
+        sortie['tickets_a_corriger'] = tickets
+    return sortie
+
+
+# --- Ce que l'onglet Conflits laisse au point du matin (PM, 2026-11-27 : trancher sans session) -----------------------
+# Un commentaire du PM fait reformuler son cas en fond ; une reformulation échouée (« Reprise : en attente ») ou
+# interrompue est relancée ici, détachée, sans rien demander à la tâche. Un cas tranché « remplacer » entre dans la file
+# des tickets à corriger (projet/.conflits/tickets-a-corriger.json) : la tâche en fait un élément « à traiter » ; la
+# recherche des tickets, leurs brouillons, le go du PM et le push (heures ouvrées) restent ceux de tickets.py, dans la
+# session des conflits.
+
+def suites_des_conflits(studios, maintenant):
+    """[{studio, dossier, conflits, titres}] : les tickets à corriger de chaque Studio où la personne est PM ; relance au
+    passage les reformulations en attente. Un échec n'arrête jamais le point du matin."""
+    try:
+        c = _charger_conflits()
+    except Exception:
+        return []
+    sortie = []
+    for s in studios:
+        if s.get('role') != 'pm':
+            continue
+        try:
+            if not c.est_un_studio(s['dossier']):
+                continue
+            if hasattr(c, 'relancer_reprises'):
+                c.relancer_reprises(s['dossier'], maintenant)
+            file = c.registre.file_tickets(s['dossier']) if hasattr(c.registre, 'file_tickets') else []
+        except Exception:
+            continue
+        if file:
+            sortie.append({'studio': s['nom'], 'dossier': s['dossier'], 'conflits': len(file),
+                           'titres': [_texte(c.registre.sans_codes(e.get('titre') or ''), TITRE_MAX) for e in file][:5]})
     return sortie
 
 

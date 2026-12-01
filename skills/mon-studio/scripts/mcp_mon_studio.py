@@ -56,7 +56,16 @@ tokens. Les outils :
                    passe, d'un Studio de projets.json, pas encore jugé. Autorisé par la règle
                    `mcp__mon-studio__conflits_juger`, posée de même (PM, Q18, 2026-11-15).
 
-`decider`, `repondre` et `clore` sont faits pour la page. Le protocole n'identifie pas l'appelant : c'est la règle de
+    conflits_trancher  pour l'onglet « Conflits » d'un projet, sur un clic du PM (PM, 2026-11-27 : trancher sans
+                   session) : `choisir` une réponse à un cas ouvert (remplacer, à confirmer avec le client, simple
+                   discussion ou « garder »), `valider_evidents` (chaque cas d'une liste prend sa recommandation),
+                   `revenir` (rouvre un cas tranché, défait ce qui peut l'être et dit le reste), `commenter` (le
+                   commentaire du PM, gardé au registre, puis le cas reformulé en fond par `conflits.py reformuler`,
+                   sans jamais être tranché). Écrit par `conflits.py`, comme la session des conflits : registre,
+                   marquages, « Règles remplacées », journal, file des tickets à corriger (pas en lecture seule).
+                   Seulement un Studio de projets.json. Seul un clic du PM sur la page l'appelle.
+
+`decider`, `repondre`, `clore` et `conflits_trancher` sont faits pour la page. Le protocole n'identifie pas l'appelant : c'est la règle de
 refus que `install.py apply` pose dans ~/.claude/settings.json (permissions.deny, les trois outils mcp__mon-studio__…)
 qui en empêche les sessions ; la page, elle, appelle le connecteur par l'app, que cette règle ne touche pas. Seule une
 instance lancée avec CLAUDE_PROJECT_DIR posé limite `lire` et `ouvrir` d'un fichier au Studio de ce dossier et refuse
@@ -149,7 +158,7 @@ RECOMMANDE_MOTIF = 'recommandé : ' + LIBELLE_MOTIF
 # « /cockpit:conflits »: the open cases of the register, settled in the conflicts session (2026-11-27). The PM types
 # nothing after the command: the paid full survey has its own name (2026-11-27).
 COPIE_MOTIF = (r'^(?:Q\d{1,4}(?: (?:go|oui|pas encore|ok|[1-9]\d?|' + RECOMMANDE_MOTIF + '))?|' + LIBELLE_MOTIF
-               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?)?|/cockpit:mon-studio (?:point du matin|terminal))$')
+               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?| tickets)?|/cockpit:mon-studio (?:point du matin|terminal))$')
 
 OUTILS = [
     {'name': 'lignes',
@@ -274,7 +283,28 @@ OUTILS = [
                                                       'jugements': {'type': 'array', 'items': {'type': 'object'}}},
                      'required': ['plan', 'jugements'], 'additionalProperties': False},
      'annotations': {'title': 'Inscrire la passe des conflits', 'readOnlyHint': False, 'destructiveHint': False,
-                     'idempotentHint': False, 'openWorldHint': False}},    {'name': 'slack_ouvertes',
+                     'idempotentHint': False, 'openWorldHint': False}},    {'name': 'conflits_trancher',
+     'description': "Tranche ou commente un cas du registre des conflits d'un Studio (onglet « Conflits », sur un clic du "
+                    "PM). « dossier » : le Studio (comme pour « projet ») ; « cas » : C<n>, ou une liste pour "
+                    "« valider_evidents ». « action » : « choisir » avec « choix » (remplacer, à confirmer avec le client, "
+                    "simple discussion ou garder), « valider_evidents » (chaque cas prend sa recommandation), « revenir » "
+                    "(rouvre le cas, dit ce qui reste à défaire à la main), « commenter » avec « texte » (1000 caractères "
+                    "au plus : gardé au registre, le cas est reformulé en fond, jamais tranché). Rend {ok, etat, "
+                    "a_la_main, tickets_en_file}. Réservé à la page, sur un clic du PM : une règle de refus posée à "
+                    "l'installation en empêche les sessions.",
+     'inputSchema': {'type': 'object', 'properties': {
+         'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
+         'studio': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
+         'cas': {'anyOf': [{'type': 'string', 'pattern': r'^C[1-9][0-9]{0,4}$'},
+                           {'type': 'array', 'minItems': 1, 'maxItems': 200,
+                            'items': {'type': 'string', 'pattern': r'^C[1-9][0-9]{0,4}$'}}]},
+         'action': {'type': 'string', 'enum': ['choisir', 'valider_evidents', 'revenir', 'commenter']},
+         'choix': {'type': 'string', 'maxLength': 80},
+         'texte': {'type': 'string', 'maxLength': 4000}},
+         'required': ['cas', 'action'], 'additionalProperties': False},
+     'annotations': {'title': 'Trancher un conflit', 'readOnlyHint': False, 'destructiveHint': False,
+                     'idempotentHint': True, 'openWorldHint': False}},
+    {'name': 'slack_ouvertes',
      'description': "Le nom du PM (`pm`) et ses demandes « À toi » de l'ingestion encore ouvertes qui pointent vers un message Slack (`lignes`) : clé, "
                     "projet, demande, lien, fil à lire (channel_id, message_ts du parent), heure de la demande, résumé "
                     "déjà écrit. Lecture seule. Pour la vérification du point du matin.",
@@ -378,6 +408,44 @@ def conflits_juger(arguments):
     if plan.get('jugements'):
         raise ValueError('Refusé : cette passe est déjà jugée.')
     return {'inscrit': True, 'compte_rendu': c.cloturer(str(plan_chemin), jugements)}
+
+
+def conflits_trancher(arguments):
+    """The « Conflits » tab settles a case without a session (PM, 2026-11-27): only a Studio of projets.json (the
+    folder the page knows, as « projet » takes it). conflits.py writes, as the conflicts session does; the PM's name
+    (« tranché par ») is the one Mon Studio knows (projets.identite)."""
+    refuser_hors_de_la_page('conflits_trancher')
+    arguments = arguments or {}
+    dossier = arguments.get('dossier') or arguments.get('studio')
+    if not isinstance(dossier, str) or not dossier or len(dossier) > 1000:
+        raise ValueError("« dossier » (le Studio) est requis")
+    texte = arguments.get('texte')
+    if texte is not None and (not isinstance(texte, str) or len(' '.join(texte.split())) > 1000):
+        raise ValueError('« texte » : 1000 caractères au plus')
+    p = charger_projets()
+    c = p._charger_releve()
+    if c is None or not hasattr(c, 'onglet'):
+        raise ValueError('Refusé : conflits.py introuvable ou trop ancien (relancer l\'installation de Mon Studio).')
+    voulu = pathlib.Path(p.dossier_normal(dossier)).expanduser().resolve()
+    studios = {pathlib.Path(p.dossier_normal(s['dossier'])).expanduser().resolve() for s in (p.parc.lire_json(
+        p.parc.SORTIE / 'projets.json', {}) or {}).get('studios') or []
+        if isinstance(s, dict) and isinstance(s.get('dossier'), str)}
+    if voulu not in studios or not c.est_un_studio(voulu):
+        raise ValueError("Refusé : ce n'est pas un Studio de Mon Studio.")
+    try:
+        with CALCUL:   # one writer at a time with the board's computation, which reads the register
+            r = c.onglet(str(voulu), arguments.get('action'), arguments.get('cas'), arguments.get('choix'), texte,
+                         p.identite())
+    except (PermissionError, getattr(c.registre, 'Illisible', OSError)) as exc:
+        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
+                'erreur': f"le registre du Studio ne peut pas être écrit d'ici ({exc}) : tranche dans la session des conflits"}
+    except getattr(c.registre, 'Change', RuntimeError) as exc:
+        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
+                'erreur': f'le registre est en cours d\'écriture ailleurs, réessaie dans un instant ({exc})'}
+    except getattr(c, 'PlanDUnAutreStudio', ()) as exc:
+        # A plan copied from another Studio: refused before any write (conflits.verifier_plan).
+        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None, 'erreur': str(exc)}
+    return r
 
 
 def noter(texte):
@@ -2155,6 +2223,8 @@ def traiter(msg):
                 donnees = matin_ecrire(params.get('arguments'))
             elif nom == 'conflits_juger':
                 donnees = conflits_juger(params.get('arguments'))
+            elif nom == 'conflits_trancher':
+                donnees = conflits_trancher(params.get('arguments'))
             elif nom == 'slack_ouvertes':
                 p = charger_projets()
                 donnees = {'pm': p.identite() or '', 'lignes': p.slack_ouvertes()}

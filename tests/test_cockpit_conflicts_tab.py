@@ -1,9 +1,11 @@
 """Tests of the « Conflits » tab of a project view in Mon Studio: python3 -m unittest discover -s tests
 
-Read-only and without LLM: the open cases of the Studio's register (projet/conflits.md), with their old and new value,
-source and date, and whether the client already heard of it; no answer button; one button that opens the session
-« <Projet> · Conflits Studio » (found by its title, the most recent; a title that starts so counts), or, when there is
-none, how to create it. The project view also shows one line with that session when cases are open. Synthetic data."""
+Without LLM: the open cases of the Studio's register (projet/conflits.md), with their old and new value, source and
+date, and whether the client already heard of it. The PM settles them in the tab (PM, 2026-11-27): three answers per
+case through the connector's « conflits_trancher » tool, the évidents grouped and validated at once, a comment that
+sends the case back to be reworded; no session to open for that, only the full passes stay in a session. The session
+« <Projet> · Conflits Studio » is still found by its title (the most recent; a title that starts so counts) for the
+passes and the global tab. Synthetic data."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import importlib.util
 import json
@@ -155,11 +157,12 @@ class Lecture(unittest.TestCase):
 class Page(unittest.TestCase):
     A = '/studios/Projet Alpha'
 
-    def run_page(self, conflits_vue, cliquer=()):
+    def run_page(self, conflits_vue, cliquer=(), **extra):
         vue = {'dossier': self.A, 'nom': 'Projet Alpha', 'genere': 0, 'questions': [], 'anciennes': [], 'sujets': [],
                'tiers': [], 'journal': [], 'conflits': conflits_vue}
         payload = {'lignes': [], 'projets': [{'studio': 'Projet Alpha', 'dossier': self.A, 'nom': 'Projet Alpha'}],
                    'projet': vue, 'cliquer': [['data-projet', self.A]] + list(cliquer)}
+        payload.update(extra)
         with tempfile.TemporaryDirectory() as d:
             data = pathlib.Path(d) / 'payload.json'
             data.write_text(json.dumps(payload, ensure_ascii=False))
@@ -176,43 +179,193 @@ class Page(unittest.TestCase):
             metas = [meta('local_' + '1' * 36, str(s), 'Projet Alpha · Conflits Studio', 1)] if session else []
             return projets.conflits_du_projet(str(s), metas)
 
-    def test_the_tab_shows_open_cases_read_only(self):
-        out = self.run_page(self.vue(), [['data-vue-conflits', 'conflits']])
+    def onglet(self, vue=None, cliquer=(), **extra):
+        return self.run_page(vue or self.vue(), [['data-vue-conflits', 'conflits']] + list(cliquer), **extra)
+
+    def test_the_tab_shows_open_cases_with_three_answers(self):
+        out = self.onglet()
         html = out['projetConflits']
         self.assertTrue(out['projetPrincipalHidden'])
-        self.assertIn('<strong>Jour du comité de pilotage</strong>', html)
-        self.assertNotIn('C1', html)
-        # Settled: not among the open cases, but in the journal below them (PM, Q12, 2026-11-15).
-        ouverts, _, journal = html.partition('<h3>Tranché</h3>')
-        self.assertNotIn('Plafond de remise', ouverts)
-        self.assertIn('Plafond de remise', journal)
+        self.assertIn('Jour du comité de pilotage', html)
         self.assertIn('comité le premier mardi du mois</strong> (2 cadrage › roadmap, 02/09/2026)', html)
         self.assertIn('comité le jeudi</strong> (sources › 2026 10 20 mail, 20/10/2026)', html)
         self.assertIn('Déjà communiqué au client : <strong>oui</strong>', html)
         self.assertIn('1 cas illisible', html)
-        self.assertIn('data-sid="local_' + '1' * 36 + '"', html)
-        self.assertIn('Ouvrir « Projet Alpha · Conflits Studio » ↗', html)
+        for ch, libelle in (('remplacer', 'Remplacer'), ('à confirmer avec le client', 'À confirmer avec le client'),
+                            ('simple discussion', 'Garder tel quel')):
+            self.assertIn('data-conflit-choix="' + ch + '" data-cas="C1">' + libelle + '</button>', html)
+        # No recommendation in the register: « à confirmer avec le client » is the primary one.
+        self.assertRegex(html, r'class="reco" aria-label="À confirmer avec le client \(recommandé\)" title="Recommandé\.[^"]*" data-conflit-choix="à confirmer avec le client"')
+        self.assertIn('Une question, une précision ?', html)
+        # No session to decide in: only the full pass opens one.
+        self.assertNotIn('Ouvrir « Projet Alpha · Conflits Studio »', html)
+        self.assertNotIn('Lecture seule', html)
+        self.assertIn('Refaire une passe complète', html)
         for interdit in ('data-repondre', 'data-reveil', 'data-clore', 'data-decider', 'data-matin-fait'):
             self.assertNotIn(interdit, html)
         self.assertIn('pastille">1<', out['ongletConflits'])
+        # The journal is folded, its count in its title; a click unfolds it.
+        self.assertIn('Tranché <span class="n">(1)</span>', html)
+        self.assertNotIn('Plafond de remise', html)
+        out = self.onglet(cliquer=[['data-conflit-replier', 'journal']])
+        self.assertIn('Plafond de remise', out['projetConflits'])
 
     def test_no_code_in_the_tab(self):
-        out = self.run_page(self.vue(), [['data-vue-conflits', 'conflits']])
+        out = self.onglet(self.vue_riche())
         texte = re.sub(r'<[^>]+>', ' ', out['projetConflits'] + ' ' + out['projetLigneConflits'] + ' ' + out['ongletConflits'])
         texte = re.sub(r'local_\w+', '', texte)
         self.assertEqual(conflits.registre.codes_pour_le_pm(texte), [], texte)
+        self.assertNotIn('C7', texte)
 
-    def test_the_project_tab_has_a_line_to_the_session_when_cases_are_open(self):
+    def test_an_answer_calls_the_tool_and_moves_the_case(self):
+        out = self.onglet(cliquer=[['data-conflit-choix', 'remplacer'], ['data-conflit-choix', 'remplacer']],
+                          attributs={'data-cas': 'C1'},
+                          trancher={'choisir': {'ok': True, 'etat': 'tranché', 'a_la_main': ['Prévenir le client du nouveau jour'],
+                                                'tickets_en_file': 2}})
+        html = out['projetConflits']
+        envois = [a for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, [{'dossier': self.A, 'cas': 'C1', 'action': 'choisir', 'choix': 'remplacer'}])   # never twice
+        avant, _, apres = html.partition("Tranché à l'instant")
+        self.assertNotIn('Jour du comité de pilotage', avant)
+        self.assertIn('Jour du comité de pilotage', apres)
+        self.assertIn('data-conflit-revenir="C1"', apres)
+        self.assertIn('Remplacé', apres)
+        self.assertIn('À faire à la main :', apres)
+        self.assertIn('Prévenir le client du nouveau jour', apres)
+        self.assertIn('sont à corriger : « Corriger les tickets »', apres)
+        self.assertNotIn('1 conflit ouvert', out['projetLigneConflits'])
+
+    def test_each_row_says_its_epic_a_group_is_one_row_and_the_client_cases_are_folded_apart(self):
+        vue = self.vue()
+        vue['ouverts'][0].update(epic='Gouvernance du projet', groupe=2)
+        vue['attend_client'] = [{'id': 'C8', 'sujet': 'Plafond de remise client', 'epic': 'transverse'}]
+        out = self.onglet(vue)
+        html = out['projetConflits']
+        self.assertIn('Epic « Gouvernance du projet »', html)
+        self.assertIn('Relevé 3 fois', html)
+        self.assertIn('En attente du client <span class="n">(1)</span>', html)
+        self.assertNotIn('Plafond de remise client', html)          # folded
+        self.assertNotIn('data-conflit-choix="remplacer" data-cas="C8"', html)
+        out = self.onglet(vue, cliquer=[['data-conflit-replier', 'client']])
+        self.assertIn('Plafond de remise client', out['projetConflits'])
+        self.assertIn('Transverse', out['projetConflits'])
+        # À confirmer avec le client: the row says it waits for the client, « Revenir » stays.
+        out = self.onglet(vue, cliquer=[['data-conflit-choix', 'à confirmer avec le client']], attributs={'data-cas': 'C1'},
+                          trancher={'choisir': {'ok': True, 'etat': 'attend le client', 'a_la_main': []}})
+        apres = out['projetConflits'].partition("Tranché à l'instant")[2]
+        self.assertIn('Attend le client', apres)
+        self.assertIn('data-conflit-revenir="C1"', apres)
+
+    def test_back_brings_the_case_back(self):
+        out = self.onglet(cliquer=[['data-conflit-choix', 'simple discussion'], ['data-conflit-revenir', 'C1']], attributs={'data-cas': 'C1'})
+        envois = [a['action'] for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, ['choisir', 'revenir'])
+        self.assertNotIn("Tranché à l'instant", out['projetConflits'])
+        self.assertIn('data-conflit-choix="remplacer" data-cas="C1"', out['projetConflits'])
+
+    def test_a_refused_tool_is_said_on_the_row_and_the_case_stays_open(self):
+        out = self.onglet(cliquer=[['data-conflit-choix', 'remplacer']], attributs={'data-cas': 'C1'},
+                          trancherErreurs={'choisir': 'not_in_manifest'})
+        html = out['projetConflits']
+        self.assertIn('n&#39;est pas accordé à cette page', html)
+        self.assertNotIn("Tranché à l'instant", html)
+        self.assertIn('data-conflit-choix="remplacer" data-cas="C1"', html)
+        out = self.onglet(cliquer=[['data-conflit-choix', 'remplacer']], attributs={'data-cas': 'C1'},
+                          trancher={'choisir': {'ok': False, 'raison': 'le cas a déjà été tranché'}})
+        self.assertIn('Pas enregistré : le cas a déjà été tranché.', out['projetConflits'])
+
+    def vue_riche(self):
+        def cas(i, sujet, niveau, **k):
+            x = {'cas': 'C%d' % i, 'sujet': sujet, 'niveau': niveau, 'communique': False,
+                 'ancienne': {'texte': 'ancienne règle ' + sujet.lower(), 'source': 'cadrage › roadmap', 'date': '02/09/2026 10:00'},
+                 'nouvelle': {'texte': 'nouvelle règle ' + sujet.lower(), 'source': 'sources › mail', 'date': '20/10/2026 09:30'}}
+            x.update(k)
+            return x
+        ouverts = [cas(1, 'Jour du comité', 'evident', recommande='remplacer', pourquoi='Le mail est plus récent.'),
+                   cas(2, 'Couleur du bouton', 'evident', options=[
+                       {'choix': 'simple discussion', 'libelle': 'Garder tel quel', 'description': 'Le vert reste.', 'recommande': True},
+                       {'choix': 'remplacer', 'libelle': 'Passer au bleu', 'description': 'La charte change.', 'recommande': False},
+                       {'choix': 'à confirmer avec le client', 'libelle': 'À confirmer avec le client', 'description': '', 'recommande': False}]),
+                   cas(3, 'Libellé du menu', 'évident', recommande='remplacer', reformule_le='26/11/2026 08:00'),
+                   cas(5, 'Plafond de remise', 'arbitrage', recommande=None, contexte='La remise passe de 10 à 15 %.',
+                       raisons=['Touche au prix vendu', 'Le client a validé 10 % par écrit'],
+                       commentaires=[{'date': '25/11/2026', 'texte': 'Qui a dit 15 % ?'}], reprise='en cours'),
+                   cas(7, 'Délai de livraison', None, reprise='en attente')]
+        return {'ouverts': ouverts, 'illisibles': 0, 'session': None, 'titre_session': 'Projet Alpha · Conflits Studio',
+                'lu': True, 'tickets_a_corriger': 2, 'journal': [], 'tranches': 0, 'dernier_passage': '10/11/2026',
+                'verification': 'verifie'}
+
+    def test_evidents_first_then_real_decisions(self):
+        out = self.onglet(self.vue_riche())
+        html = out['projetConflits']
+        self.assertLess(html.index('Évidents <span class="n">(3)'), html.index('À arbitrer <span class="n">(2)'))
+        self.assertIn('Valider les 3 recommandations', html)
+        evidents, _, arbitrages = html.partition('À arbitrer')
+        self.assertEqual(evidents.count('aria-expanded="false"'), 3)             # évidents folded
+        self.assertNotIn('Le mail est plus récent', evidents)
+        self.assertEqual(arbitrages.count('class="cf-detail"'), 2)              # real decisions unfolded
+        self.assertIn('Touche au prix vendu', arbitrages)
+        self.assertIn('Qui a dit 15 % ?', arbitrages)
+        self.assertIn('En cours de reprise…', arbitrages)
+        self.assertIn('En attente de reprise (point du matin)', arbitrages)
+        self.assertIn('Reformulé le 26/11', evidents)
+        self.assertIn('Tickets à corriger (2)', html)
+        self.assertIn('rien ne part sans ton go', html); self.assertIn('/cockpit:conflits tickets', html)
+        self.assertIn('aria-label="Garder tel quel (recommandé)" title="Recommandé. Le vert reste." data-conflit-choix="simple discussion" data-cas="C2"', evidents)
+        self.assertIn('title="La charte change." data-conflit-choix="remplacer" data-cas="C2">Passer au bleu</button>', evidents)
+        self.assertIn('(cadrage › roadmap, 02/09/2026)', arbitrages)
+        out = self.onglet(self.vue_riche(), cliquer=[['data-conflit-deplier', 'C1']])
+        self.assertIn('Le mail est plus récent', out['projetConflits'])
+
+    def test_validate_the_evidents_at_once(self):
+        out = self.onglet(self.vue_riche(), cliquer=[['data-conflit-valider', '1'], ['data-conflit-valider', '1']])
+        envois = [a for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, [{'dossier': self.A, 'cas': ['C1', 'C2', 'C3'], 'action': 'valider_evidents'}])
+        html = out['projetConflits']
+        self.assertNotIn('Évidents', html)
+        self.assertIn("Tranché à l'instant <span class=\"n\">(3)", html)
+
+    def test_a_partial_validation_reopens_the_refused_case(self):
+        out = self.onglet(self.vue_riche(), cliquer=[['data-conflit-valider', '1']],
+                          trancher={'valider_evidents': {'ok': True, 'etat': 'partiel', 'a_la_main': [], 'resultats': [
+                              {'cas': 'C1', 'ok': True}, {'cas': 'C2', 'ok': False, 'erreur': 'déjà tranché autrement'},
+                              {'cas': 'C3', 'ok': True}]}})
+        html = out['projetConflits']
+        evidents, _, apres = html.partition('À arbitrer')
+        self.assertIn('Pas enregistré : déjà tranché autrement.', evidents)
+        self.assertIn('data-conflit-choix="remplacer" data-cas="C2"', evidents)
+        self.assertIn("Tranché à l'instant <span class=\"n\">(2)", apres)
+
+    def test_back_lists_what_to_undo_by_hand(self):
+        out = self.onglet(cliquer=[['data-conflit-choix', 'remplacer'], ['data-conflit-revenir', 'C1']], attributs={'data-cas': 'C1'},
+                          trancher={'revenir': {'ok': True, 'defait': ['C1'], 'a_la_main': ['Retirer la mention du jeudi dans le compte rendu']}})
+        self.assertIn('Retirer la mention du jeudi dans le compte rendu', out['projetConflits'])
+        self.assertNotIn("Tranché à l'instant", out['projetConflits'])
+
+    def test_a_comment_sends_the_case_back_to_be_reworded(self):
+        out = self.onglet(self.vue_riche(), cliquer=[['data-conflit-deplier', 'C2'], ['@saisir', 'data-conflit-note', 'C2', 'Le client a parlé de bleu, pas de vert'],
+                                                     ['data-conflit-envoyer', 'C2']], attributs={'data-cas': 'C2'})
+        envois = [a for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, [{'dossier': self.A, 'cas': 'C2', 'action': 'commenter', 'texte': 'Le client a parlé de bleu, pas de vert'}])
+        html = out['projetConflits']
+        self.assertIn('Le client a parlé de bleu, pas de vert', html)
+        self.assertEqual(html.count('En cours de reprise…'), 2)                  # C2 now, C5 from the data
+        # A case already waiting for the morning reprise says « en cours » once the PM asks again.
+        out = self.onglet(self.vue_riche(), cliquer=[['@saisir', 'data-conflit-note', 'C7', 'Et pour les îles ?'],
+                                                     ['data-conflit-envoyer', 'C7']], attributs={'data-cas': 'C7'})
+        self.assertEqual(out['projetConflits'].count('En cours de reprise…'), 2)
+        self.assertNotIn('En attente de reprise', out['projetConflits'])
+
+    def test_the_project_tab_has_a_line_to_the_tab_when_cases_are_open(self):
         out = self.run_page(self.vue())
         self.assertFalse(out['projetPrincipalHidden'])
         self.assertIn('1 conflit attend ta décision', out['projetLigneConflits'])
-        self.assertIn('data-sid="local_' + '1' * 36 + '"', out['projetLigneConflits'])
+        self.assertIn('data-vue-conflits="conflits">Trancher ici', out['projetLigneConflits'])
 
-    def test_without_session_the_button_says_how_to_create_it(self):
-        out = self.run_page(self.vue(session=False), [['data-vue-conflits', 'conflits']])
-        self.assertIn('Pas encore de session « Projet Alpha · Conflits Studio »', out['projetConflits'])
-        self.assertIn('<code>/cockpit:conflits</code>', out['projetConflits'])
-        self.assertNotIn('data-sid', out['projetConflits'])
+    def test_without_session_the_cases_are_settled_all_the_same(self):
+        out = self.onglet(self.vue(session=False))
+        self.assertNotIn('Pas encore de session', out['projetConflits'])
+        self.assertIn('data-conflit-choix="remplacer"', out['projetConflits'])
 
     def test_nothing_open_no_line_and_a_quiet_tab(self):
         out = self.run_page({'ouverts': [], 'illisibles': 0, 'session': None, 'titre_session': 'Projet Alpha · Conflits Studio',

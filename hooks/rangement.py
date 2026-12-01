@@ -4,26 +4,34 @@
 
     python3 rangement.py lister [--heures N] [--json]   # dry run: every open session, kept or to archive, and why
     python3 rangement.py calculer                       # writes ~/Mon Studio/.parc/rangement.json (run detached)
-    python3 rangement.py hook                           # UserPromptSubmit: keeps the list fresh, proposes once a day
+    python3 rangement.py hook                           # UserPromptSubmit: keeps the list fresh, proposes (see below)
     python3 rangement.py proposer [--apercu]            # the day's proposal for this session (--apercu: noted nowhere)
     python3 rangement.py confirmer [--max N]            # on the PM's yes: the list checked again, noted in ranger.json
 
 The list is computed without a model, from the app's session cards and the transcripts (parc.py). A session is
 archived only when ALL of these hold; the first one that fails is the reason it stays:
   - it was started by another session (`spawnedFrom`), or its brief carries the marker « [jetable] »;
-  - its title does not start with « 📬 », it is not pinned, not exempted in the app, not moved to the top level;
+  - its title does not start with « 📬 », it is not pinned, not exempted in the app; moved to the top level
+    (`lineageDetached`, « fil rouge ») or not, a session started by another one follows the same rule (PM, 2026-11-30);
   - the PM never wrote in it, or, for a session started by another one, Claude answered his last message after it
     (PM, 2026-11-17: « les ranger aussi ») — a session the PM opened himself never moves;
   - its turn is over and its last message asks nothing (no « À trancher », « Encore ouvert », final question mark,
-    open menu or app card question, action awaited), and it has no line on the board;
-  - no activity for `rangement_heures` hours (24 by default, cockpit.json);
+    open menu or app card question, action awaited), and it has no line on the board. A last message that ends with
+    « Rien à faire de ton côté » (or « Rien d'autre à faire de ton côté ») prevails over the app's summary
+    (`needs_action`), the priority of its words and its line on the board (PM, 2026-11-30: he answers in the session
+    that asks him, nothing is sent back to the mother); an open question, a menu or a card still keeps it;
+  - its turn is read even when Mon Studio does not show it (a project the PM hid, `projets_masques`): no doubt kept
+    for that alone (PM, 2026-11-30);
+  - no activity for `rangement_heures` hours (2 by default since 0.3.35, 24 before; cockpit.json);
   - it did not work on the ready-to-dev tickets of an epic (backlog plugin, folder `.../<epic>/pret-a-dev/`) whose
     tickets are not yet pushed to Jira, that is `pret-a-dev/05-jira/cles-jira.json` is missing, and it did not use the
     backlog plugin (`backlog:` skill, agent or command) without citing any epic folder (an epic sheet waiting for its
     review, PM 2026-11-25) (PM, 2026-11-24:
     « je garde toutes ces micro-sessions par EPIC tant qu'elles ne sont pas poussées sur JIRA »); the epics of a
     session are the `/pret-a-dev` paths of its tool calls, an epic folder that no longer exists keeps nothing;
-  - its work folder has nothing unsaved and is not shared with an open session;
+  - its work folder has nothing unsaved and is not shared with an open session, and, for a worktree, every line of
+    its branch reached main (archive_check.py, the same check as `confirmer`: such a session is kept from the list
+    itself, instead of being proposed every day and refused at the yes);
   - no session it started is still under way.
 Any doubt (unreadable card, transcript or folder) keeps the session.
 
@@ -35,7 +43,8 @@ session: « judged dangerous »). So nothing here hands an order to a session an
 pastes in a session of his; his message is his consent. Since 0.3.19 (PM, Q7, 2026-11-25) the hook also asks it,
 once a day, in a top-level session of the desktop app: a numbered question the session ends its answer with, his « 1 »
 being his consent (proposer, confirmer; off with `rangement_propose: false`; `rangement_sans_demander`, off by default,
-is the trial of a standing agreement). The sessions of a click or a yes are noted in .parc/ranger.json, and
+is the standing agreement: since 0.3.35 its pass comes at the PM's message, at most once an hour, from 8 to 20 h, and
+the session announces in one line what it archived). The sessions of a click or a yes are noted in .parc/ranger.json, and
 once archived they move to `rangees` of rangement.json, which the page shows as « Rangées aujourd'hui ». The stopped
 sessions the PM gave up (« Abandonner », .parc/abandonnees.json) join the same line. Off with `install.py switch
 rangement off` (`"rangement_auto": false`), and silent once Mon Studio is disabled. Nothing here writes
@@ -60,7 +69,7 @@ STATE = INTERNAL / 'cockpit.json'
 OUT = INTERNAL / 'rangement.json'
 LOCK = INTERNAL / 'rangement.lock'
 
-HEURES_DEFAUT = 24
+HEURES_DEFAUT = 2          # idle hours before a finished session goes (PM, 2026-11-30: « peu après », 24 until 0.3.34)
 RECALCUL_S = 3600          # the list is recomputed at most every hour, in the background
 RANGER_CLICS = INTERNAL / 'ranger.json'   # written by the connector: the sessions of a « Ranger » click
 GARDER_RANGEES_J = 30
@@ -76,6 +85,35 @@ EPIC_POUSSE = pathlib.PurePosixPath('05-jira', 'cles-jira.json')   # written by 
 BACKLOG_SANS_EPIC = '<backlog>'          # backlog plugin used, no epic folder cited: kept, nothing pushed is known
 EPIC_CANDIDATS_MAX = 40                   # starts tried per path found: the reading stays bounded
 RESTE_MOTS = re.compile(r"(?i)\b(?:encore à faire|reste à faire|il reste à|still to do|left to do)\b")
+# The closing line of the PM's format (rule 9): the message asks nothing outside its numbered questions. Only the full
+# sentence ending the message counts, with at most « pour l'instant » around it: not under a condition (« Si…, rien à
+# faire de ton côté »), nor with an exception (« …, sauf Q22 »).
+RIEN_A_FAIRE = re.compile(r"(?i)\brien\s+(?:de\s+nouveau\s+|d['’]autre\s+)?à\s+faire\s+de\s+ton\s+côté\b"
+                          r"|\bnothing\s+(?:else\s+)?(?:to\s+do|needed|required)\s+(?:on|from)\s+your\s+(?:side|end)\b")
+RIEN_AUTOUR = re.compile(r"(?i)^(?:[\s,]*(?:pour\s+l['’]instant|pour\s+le\s+moment|d['’]ici\s+là|à\s+ce\s+stade"
+                         r"|maintenant|aujourd['’]hui|ici|dans\s+cette\s+session|for\s+now))*[\s,.!…]*$")
+
+
+def finit_par_rien_a_faire(texte):
+    """True when the message ends with « Rien à faire de ton côté » (or « Rien d'autre… »), said plainly."""
+    paragraphes = [p for p in re.split(r'\n\s*\n', texte or '') if p.strip()]
+    if not paragraphes:
+        return False
+    lignes = [l for l in re.sub(r'[*_`>#]', '', paragraphes[-1]).splitlines() if l.strip()]
+    derniere = lignes[-1].strip(' \t-–—•·') if lignes else ''
+    m = None
+    for m in RIEN_A_FAIRE.finditer(derniere):
+        pass
+    if m is None:
+        return False
+    avant = re.split(r'[.!?…]\s+', derniere[:m.start()])[-1]
+    apres = derniere[m.end():]
+    # « Rien à faire de ton côté : tout est au Studio. » counts; « …, sauf Q22 » or « … si le lien marche » does not.
+    explique = re.match(r'\s*[:—–(]', apres) and not RIEN_SAUF.search(apres)
+    return bool(RIEN_AUTOUR.match(avant) and (RIEN_AUTOUR.match(apres) or explique))
+
+
+RIEN_SAUF = re.compile(r"(?i)\b(?:sauf|hormis|excepté|à\s+part|mais|si|tant\s+que|except|unless|but|if)\b|\?")
 
 
 def lire_json(chemin, defaut=None):
@@ -98,7 +136,7 @@ def reglages():
     if not isinstance(etat, dict) or etat.get('disabled'):
         return False, HEURES_DEFAUT
     h = etat.get('rangement_heures')
-    heures = h if isinstance(h, (int, float)) and not isinstance(h, bool) and h >= 1 else HEURES_DEFAUT
+    heures = h if isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 else HEURES_DEFAUT
     return etat.get('rangement_auto') is not False, heures
 
 
@@ -112,11 +150,14 @@ def charger_parc():
 # --- the verdict, on plain facts (tested one guard at a time) --------------------------------------------------
 
 def a_une_question(f, parc=None):
-    """True when the last message asks the PM something, or anything says an answer is awaited."""
+    """True when the last message asks the PM something, or anything says an answer is awaited. A message that ends
+    with « Rien à faire de ton côté » prevails over the app's summary (`besoin`) and the priority of its words (`prio`):
+    both read « en attente » into messages that close that way (PM, 2026-11-30)."""
     texte = f.get('texte') or ''
-    if f.get('carte') or f.get('encadre') or f.get('besoin'):
+    if f.get('carte') or f.get('encadre'):
         return True
-    if f.get('prio') in (1, 2, 3, 4):
+    rien = finit_par_rien_a_faire(texte)
+    if not rien and (f.get('besoin') or f.get('prio') in (1, 2, 3, 4)):
         return True
     if QUESTION_MOTS.search(texte) or GESTES_MOTS.search(texte):
         return True
@@ -141,8 +182,8 @@ def juger(f, heures, maintenant, parc=None):
         return False, "exclue de l'archivage dans l'app"
     if not f.get('parent') and not f.get('jetable'):
         return False, 'session de dialogue : ouverte par le PM, sans marqueur « [jetable] »'
-    if f.get('detachee'):
-        return False, 'remontée au premier niveau (fil rouge)'
+    # Moved to the top level (`detachee`, « fil rouge »): the same rule as any session started by another one
+    # (PM, 2026-11-30); until 0.3.34 it was kept for that alone.
     if f.get('humains') is None:
         return False, 'transcript illisible : doute'
     if f['humains'] > 0 and not f.get('parent'):
@@ -158,7 +199,7 @@ def juger(f, heures, maintenant, parc=None):
         return False, 'question ou action ouverte pour le PM'
     if RESTE_MOTS.search(f.get('texte') or ''):
         return False, 'son dernier message dit qu’il reste du travail'
-    if f.get('au_tableau'):
+    if f.get('au_tableau') and not finit_par_rien_a_faire(f.get('texte')):
         return False, 'ligne ouverte au tableau'
     inactif = maintenant - (f.get('activite') or maintenant)
     if inactif < heures * 3600:
@@ -176,6 +217,8 @@ def juger(f, heures, maintenant, parc=None):
         return False, 'fichiers non enregistrés dans son dossier de travail'
     if f.get('dossier_partage'):
         return False, 'partage son dossier de travail avec une session ouverte'
+    if f.get('worktree_refus'):
+        return False, f['worktree_refus']
     if f.get('filles_en_route'):
         return False, 'une session lancée par elle est encore en route'
     origine = f"lancée par « {f['parent_titre']} »" if f.get('parent_titre') else (
@@ -370,6 +413,8 @@ def releve(maintenant, parc=None):
             continue
         s = lues.get(sid) or {}
         chemin = s.get('chemin') or index.get(o.get('cliSessionId') or '')
+        if not s and chemin:
+            s = tour_hors_page(parc, chemin, cache, maintenant)
         humains, marque, repondu = humains_et_marqueur(chemin, parc) if chemin else (None, False, False)
         mere = (o.get('spawnedFrom') or {}).get('sessionId')
         wt = o.get('worktreePath')
@@ -398,9 +443,28 @@ def releve(maintenant, parc=None):
             f['dossier_sale'] = dossier_sale(f['worktree'])
             f['epic_attente'] = epic_en_attente(f['chemin'], f.get('cwd') or f['worktree'])
             ok, pourquoi = juger(f, heures, maintenant, parc)
+            if ok and f['worktree']:   # the same check as `confirmer`, so that the list never holds a refusal
+                pret, refus = worktree_pret(f['worktree'])
+                f['worktree_refus'] = '' if pret else refus
+                ok, pourquoi = juger(f, heures, maintenant, parc)
         sortie.append((f, ok, pourquoi))
     sortie.sort(key=lambda x: (not x[1], -(x[0]['activite'] or 0)))
     return sortie
+
+
+def tour_hors_page(parc, chemin, cache, maintenant):
+    """The turn of a session Mon Studio does not read (a project the PM hid, `projets_masques`), read from its
+    transcript the same way; {} when there is nothing to read (an empty session stays a doubt)."""
+    try:
+        r = parc.analyser_cache(chemin, cache, maintenant)
+    except Exception:   # noqa: BLE001 (an unreadable transcript is a doubt, never a crash of the list)
+        return {}
+    if not isinstance(r, dict) or r.get('etat') in (None, 'vide'):
+        return {}
+    s = dict(r, chemin=chemin, derniere=r.get('depuis') or 0, prio=None)
+    if s['etat'] == 'attend':
+        s['prio'] = parc.trier(s.get('texte') or '')[3]
+    return s
 
 
 def juger_sans_dossier(f, heures, maintenant, parc):
@@ -458,7 +522,8 @@ def lancer_calcul_detache():
 
 def hook(entree, maintenant=None):
     """The UserPromptSubmit hook: starts the computation in the background when the list is more than an hour old, and,
-    once a day in a top-level session of the desktop app, prints the proposal (proposer); otherwise prints nothing.
+    in a top-level session of the desktop app, prints the proposal (proposer): a question once a day, or, with the
+    standing agreement, a pass at most once an hour in the day (since 0.3.35); otherwise prints nothing.
     Until 0.3.9 it handed the list to the PM's next top-level session as an order to archive; the app refuses that
     order in auto mode (it comes from a hook, not from the PM), so since 0.3.19 it hands a question to ask instead."""
     maintenant = maintenant or time.time()
@@ -494,6 +559,14 @@ FRAIS_S = 24 * 3600        # a list computed longer ago than that is not propose
 PROPOSE_MAX = 20           # sessions in one question (parc.RANGER_MAX)
 ESSAI_MAX = PROPOSE_MAX    # without asking: every checked session (trial of one a day passed, PM, Q4, 2026-11-25)
 RANGER_JOURS = 7           # a ranger.json entry older than that is forgotten (parc.RANGER_JOURS)
+# Without asking (standing agreement): a pass at the PM's message, at most once an hour, in the day only (PM,
+# 2026-11-30: « peu après la fin de leur travail »; nothing leaves at night, 2026-10-16). A question stays once a day.
+PASSE_S = 3600
+JOURNEE = (8, 20)          # local hours [start, end) of the passes without asking
+
+
+def en_journee(maintenant):
+    return JOURNEE[0] <= time.localtime(maintenant).tm_hour < JOURNEE[1]
 # A message that does not come from the PM's keyboard: another session, an event of the app, a scheduled run.
 PAS_DU_PM = ('<cross-session-message', '<side-sessions-event', '<task-notification', '<scheduled-task',
              '<ci-monitor-event', '<local-command')
@@ -568,7 +641,13 @@ def a_proposer(entree, maintenant):
     if isinstance(prompt, str) and prompt.lstrip().startswith(PAS_DU_PM):
         return []
     jour = time.strftime('%Y-%m-%d', time.localtime(maintenant))
-    if (lire_json(PROPOSE, {}) or {}).get('jour') == jour:
+    precedente = lire_json(PROPOSE, {}) or {}
+    precedente = precedente if isinstance(precedente, dict) else {}
+    if reglages_proposition()[1]:
+        derniere = precedente.get('quand')
+        if not en_journee(maintenant) or (isinstance(derniere, (int, float)) and maintenant - derniere < PASSE_S):
+            return []
+    elif precedente.get('jour') == jour and precedente.get('mode') != 'sans_demander':
         return []
     ici = carte(hote)
     if ici is None or ici.get('scheduledTaskId'):
@@ -640,8 +719,8 @@ def consigne(liste, sans_demander=False):
                 "`session`, renvoie le même appel avec ce champ ; un autre refus : passe à la suivante.")
     if sans_demander:
         lignes = '\n'.join(f"- {lien(s)} : {raison_en_clair(s['raison'], s['inactif'])}." for s in liste)
-        return ("Mon Studio, rangement du jour : le PM t'a donné un accord permanent, écrit dans ses règles, pour "
-                "ranger sans lui demander les sessions finies que Mon Studio a vérifiées (réglage "
+        return ("Mon Studio, rangement (au plus une fois par heure, en journée) : le PM t'a donné un accord permanent, "
+                "écrit dans ses règles, pour ranger sans lui demander les sessions finies que Mon Studio a vérifiées (réglage "
                 f"`rangement_sans_demander`). {n} session{'s' if n > 1 else ''} :\n{lignes}\n"
                 "Réponds d'abord à son message comme d'habitude. Puis " + verifier +
                 " Termine ta réponse par une ligne « Rangé : N sessions finies, récupérables dans les archivées », "
@@ -704,7 +783,7 @@ def worktree_pret(wt):
     except (OSError, subprocess.TimeoutExpired):
         return False, 'vérification du dossier de travail impossible : doute'
     if v.returncode != 0:
-        return False, "des lignes de sa branche ne sont pas dans main (archive_check.py)"
+        return False, "des lignes de sa branche ne sont ni dans main ni dans la version installée (archive_check.py)"
     return True, ''
 
 
@@ -753,7 +832,8 @@ def lister(heures=None, en_json=False, maintenant=None):
         reglages = lambda: (_r()[0], heures)   # noqa: E731 (a dry run with another threshold)
     lignes = releve(maintenant)
     if en_json:
-        print(json.dumps([{'id': f['id'], 'titre': f['titre'], 'ranger': ok, 'raison': pourquoi}
+        print(json.dumps([{'id': f['id'], 'titre': f['titre'], 'ranger': ok, 'raison': pourquoi,
+                           'sous': bool(f.get('parent') or f.get('jetable')), 'detachee': bool(f.get('detachee'))}
                           for f, ok, pourquoi in lignes], ensure_ascii=False, indent=1))
         return
     oui = [(f, p) for f, ok, p in lignes if ok]

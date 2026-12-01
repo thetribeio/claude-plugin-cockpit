@@ -127,10 +127,11 @@ class Page(unittest.TestCase):
         sortie = self.run_page(ouverts=[self.cas(posee=self.SESSION)], questions_session=[], en_cours=[])
         html = sortie['projetConflits']
         self.assertEqual(html.count('Mise à jour du poste'), 1)
-        self.assertIn('<h3>À trancher</h3>', html)
-        self.assertIn('posé maintenant', html)
-        self.assertIn('data-sid="' + CONFLITS + '"', html)
-        self.assertIn('Répondre dans « Alpha · Conflits Studio » ↗', html)
+        self.assertIn('À arbitrer <span class="n">(1)</span>', html)
+        # Asked in a session too: the PM answers here all the same (PM, 2026-11-27), no button to that session.
+        self.assertIn('Aussi posé dans une session : ta réponse ici suffit.', html)
+        self.assertIn('data-conflit-choix="remplacer" data-cas="C1"', html)
+        self.assertNotIn('Répondre dans', html)
         self.assertNotIn('Questions de la session', html)
         for vieux in ('<h3>En cours</h3>', 'Dans le registre du Studio'):
             self.assertNotIn(vieux, html)
@@ -138,15 +139,15 @@ class Page(unittest.TestCase):
 
     def test_a_case_nobody_asks_has_no_marker_and_no_button(self):
         html = self.run_page(ouverts=[self.cas()])['projetConflits']
-        self.assertIn('<h3>À trancher</h3>', html)
-        self.assertNotIn('posé maintenant', html)
+        self.assertIn('À arbitrer <span class="n">(1)</span>', html)
+        self.assertNotIn('Aussi posé', html)
         self.assertNotIn('Répondre dans', html)
 
     def test_the_unmatched_questions_come_after_under_their_own_heading(self):
         q29 = self.q('Q29 · Alpha · Conflits Studio : Lancer la passe conflits depuis le 10/11', compte=False)
         sortie = self.run_page(ouverts=[self.cas()], questions_session=[q29], en_cours=[q29])
         html = sortie['projetConflits']
-        self.assertLess(html.index('<h3>À trancher</h3>'), html.index('<h3>Questions de la session</h3>'))
+        self.assertLess(html.index('À arbitrer <span'), html.index('<h3>Questions de la session</h3>'))
         self.assertIn('<strong>Q29 · Alpha · Conflits Studio : Lancer la passe conflits depuis le 10/11</strong>', html)
         self.assertIn('1 conflit à trancher · 1 question de la session', html)
 

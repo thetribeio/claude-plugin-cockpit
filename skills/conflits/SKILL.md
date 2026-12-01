@@ -13,6 +13,8 @@ Deux commandes, la même session, les mêmes scripts. Le PM ne tape rien derriè
 - **`/cockpit:conflits`** : les cas ouverts du registre, sans relevé ni coût de relecture (usages 2, 3, 5 et 6 plus bas). Elle commence par leur nombre, relu dans le registre.
 - **`/cockpit:conflits-rattrapage`** : le relevé de tout le Studio, payant, coût annoncé avant le go (usages 1 et 4). Le PM la tape lui-même, ou la colle depuis un bouton de Mon Studio ; jamais lancée par une session. Ses étapes sont dans ce fichier-ci.
 
+**Trancher se fait dans l'onglet « Conflits » de Mon Studio** (PM, 2026-11-27), sans session : le PM y choisit une réponse par cas, valide d'un geste les cas évidents, revient sur un choix, ou commente un cas (le cas est alors reformulé en fond par `conflits.py reformuler`, jamais tranché). Les écritures sont les mêmes que plus bas (`conflits.py`, outil `conflits_trancher` du connecteur), notées « Tranché dans : onglet Conflits ». L'onglet ne montre que les cas qui attendent le PM (le chiffre de `compte`), chacun avec son epic ; un groupe de doublons y est une ligne, tranchée d'un coup ; « À confirmer avec le client » y pose `Attend : client` (comme `attente-client`) sans trancher, et « Revenir » le rend au PM. Cette session reste pour les passes (rattrapage, préparer, relecture), les marquages sûrs en attente, la reprise et les tickets ; si le PM y demande de trancher, rappelle en une ligne que l'onglet le fait, puis fais-le ici s'il le veut.
+
 Les usages :
 1. **Rattrapage** d'un Studio, une fois : tout le Studio est relu (`/cockpit:conflits-rattrapage`). **Préparer** (`/cockpit:conflits-rattrapage préparer`, bouton « Préparer l'aperçu » de l'onglet Conflits) : le même relevé et le même jugement, sans la suite ; le PM valide plus tard.
 2. **Les cas ouverts** : « où en sont les conflits ? », la liste du registre.
@@ -40,6 +42,10 @@ Après « Où ça tourne » :
 2 bis. `compte` dit « mécaniques attendent ton accord » : pose la question de l'accord (plus bas, « À chaud »).
 3. Sinon, enchaîne sans demander : l'usage 2 (`attente`, puis les tickets s'il le dit), puis l'usage 3 (les cas évidents, puis les vraies décisions une par une), sur le registre : `<studio>/projet/.conflits/registre.json --studio <studio>`, ou le plan de la passe que `attente` nomme.
 4. Un argument derrière la commande (`rattrapage`, `préparer`, d'une ancienne habitude) : le relevé a sa propre commande. Dis en une ligne que c'est `/cockpit:conflits-rattrapage` (ou `/cockpit:conflits-rattrapage préparer`), payant, à taper lui-même, puis fais les étapes 1 à 3.
+
+## Corriger les tickets, à la demande
+
+Le PM clique « Corriger les tickets » dans l'onglet Conflits : la session s'ouvre avec `/cockpit:conflits tickets`. Après « Où ça tourne », passe directement à l'usage 5 (les tickets touchés), sans relecture ni décision.
 
 ## Où ça tourne
 
@@ -88,7 +94,7 @@ Seulement sur cette commande, tapée ou collée par le PM : `/cockpit:conflits` 
 7. **Reprise** : si la session s'est arrêtée au milieu d'un lot, retrouve dans la conversation les réponses pas encore écrites et écris-les d'abord (`repondre`, qui n'écrit jamais deux fois), puis relance `formulaires`.
 
 Effet de chaque choix :
-- **remplacer** : l'ancienne valeur est marquée là où elle est écrite, et l'ancienne règle passe dans « Règles remplacées » de son document vivant, avec sa date, sa source et « actée par <PM> le … ». Rien n'est supprimé. Si la fiche projet a un outil ticketing, ses tickets touchés sont cherchés ensuite (usage 5), après les décisions de la séance.
+- **remplacer** : l'ancienne valeur est marquée là où elle est écrite, et l'ancienne règle passe dans « Règles remplacées » de son document vivant, avec sa date, sa source et « actée par <PM> le … ». Rien n'est supprimé. Le cas entre dans la file `projet/.conflits/tickets-a-corriger.json`, que le point du matin rappelle au PM ; si la fiche projet a un outil ticketing, ses tickets touchés sont cherchés ensuite (usage 5), après les décisions de la séance.
 - **à confirmer avec le client** : l'ancienne valeur reste ; la nouvelle est notée à côté.
 - **simple discussion** : rien ne change dans les documents ; le registre garde la trace.
 
