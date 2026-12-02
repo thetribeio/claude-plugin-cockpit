@@ -85,7 +85,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
   const page = { genere: now, pastilles_lues: true, lignes, anciennes: [], fils_rouges: entree.fils_rouges || [], projets: entree.projets || [],
     liste_projets: entree.liste_projets || null, matin: entree.matin || null, lecture_app: entree.lecture_app || undefined,
     mise_en_route: entree.mise_en_route || undefined, conflits: entree.conflits, rangees: entree.rangees || [], a_ranger: entree.a_ranger || [], ranger_texte: entree.ranger_texte || '',
-    sans_action: entree.sans_action || [], plus_tard: entree.plus_tard || {}, reclassement: entree.reclassement || undefined };
+    sans_action: entree.sans_action || [], plus_tard: entree.plus_tard || {}, reclassement: entree.reclassement || undefined, a_relancer: entree.a_relancer || undefined };
   if ('frais' in entree) page.frais = entree.frais;
   if (veilles.lignes) veilles.lignes({ type: 'data', result: { payload: page } });   // none when the code was not served
   if (veilles.autorisations && entree.autorisations) veilles.autorisations({ type: 'data', result: { payload: entree.autorisations } });

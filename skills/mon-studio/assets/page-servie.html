@@ -673,7 +673,7 @@ tr.retiree .titre { text-decoration:line-through }
     return [l.auteur, ou].filter(Boolean).join(" · ");
   }
   function demandes(d) {
-    var out = { fraiches: [], anciennes: [] }, pj = d && d.liste_projets;
+    var out = { fraiches: [], anciennes: [] }, pj = d && d.liste_projets, fraiches_relance = out.fraiches;
     var liste = pj && Array.isArray(pj.projets) ? pj.projets : [];
     var aujourdhui = new Date(); aujourdhui.setHours(0, 0, 0, 0);
     liste.forEach(function (p) {
@@ -695,6 +695,15 @@ tr.retiree .titre { text-decoration:line-through }
         if (l.reclassee) { r.reclassee = l.reclassee; r.calcul = l.calcul || null; }
         (l.ancienne ? out.anciennes : out.fraiches).push(r);
       });
+    });
+    // A third-party wait past its reminder day (PM, 2026-12-01): a line « À relancer » of the board, not of Today, which
+    // shows it only the day it reaches two working days. « Fait » is « Reçu » (key « t… », outil « clore »).
+    ((d && d.a_relancer) || []).forEach(function (x) {
+      if (!x || !x.cle || etat.closes[x.cle]) return;
+      fraiches_relance.push({ studio: x.projet || "", session: "Attente de tiers", sous: "", ouvrir: x.session || "", cle: x.cle, lien: "",
+        type: "task", verbe: "Ouvrir", affiche_titre: "À relancer", affiche_suite: x.titre, texte: x.titre, depuis: x.depuis, echeance: null,
+        proche: false, a_toi: true, relance: true, lien_source: "", dossier: x.dossier || "", projet: x.dossier || "", tri: "9999-12-31",
+        impact: "normal", raison: "", effort: "", attend_nom: "" });
     });
     var ordre = function (a, b) {
       if (a.proche !== b.proche) return a.proche ? -1 : 1;
@@ -986,7 +995,7 @@ tr.retiree .titre { text-decoration:line-through }
       var numero = l.question && l.copie_numero !== false ? l.question : "";
       var copie = numero ? ' data-copier="' + esc(numero) + '"' : l.copier ? ' data-copier="' + esc(l.copier) + '"' : "";
       // The app opens a session at its start: no link reaches one of its messages (0.2.17). The unfold carries the question.
-      var aide = (l.a_toi ? "Ouvrir la session 📬 du Studio" : "Ouvrir la session où agir") + (numero ? " (" + esc(numero) + " copié, à coller)" : "") + A_SON_DEBUT;
+      var aide = (l.relance ? "Ouvrir la session qui attend" : l.a_toi ? "Ouvrir la session 📬 du Studio" : "Ouvrir la session où agir") + (numero ? " (" + esc(numero) + " copié, à coller)" : "") + A_SON_DEBUT;
       // The button that opens a session says so, everywhere (PM, 2026-11-17: « Go ↗ » opened, « Go » answered).
       // One style for every « Ouvrir ↗ » (PM, 2026-11-17: orange, black and grey said nothing).
       var agir = sid ? '<button type="button" class="act k-task ouvrir" data-sid="' + esc(sid) + '"' + copie + ' title="' + verbe + " : " + aide + '">Ouvrir ↗</button>'
@@ -2032,7 +2041,7 @@ tr.retiree .titre { text-decoration:line-through }
   function rendreSansReponse(m) {
     var liste = ((m && m.sans_reponse) || []).filter(function (x) { return !x.cle || (!etat.closes[x.cle] && !etat.matinFaits[x.cle]); });
     if (!liste.length) return "";
-    return '<h3>Sans réponse</h3><p class="pour-info">Ce que tu attends des autres depuis plus de 2 jours ouvrés : à relancer.</p><ul class="liste">' + liste.map(function (x) {
+    return '<h3>Sans réponse</h3><p class="pour-info">Ce que tu attends des autres depuis 2 jours ouvrés : à relancer aujourd\'hui. Les plus anciennes sont au tableau.</p><ul class="liste">' + liste.map(function (x) {
       var gestes = boutonSource(x) + (x.session && etat.mcp ? '<button type="button" class="act k-task ouvrir" data-sid="' + esc(x.session) + '" title="La session qui attend">Ouvrir ↗</button>' : "") +
         (x.cle && /^t[0-9a-f]{12}$/.test(x.cle) && etat.clore && etat.mcp ? '<button type="button" class="fait" data-retirer="' + esc(x.cle) + '" title="Reçu : ne plus l\'afficher">Reçu</button>' :
           x.cle && x.matin ? boutonFait("data-matin-fait", x.cle) : "");

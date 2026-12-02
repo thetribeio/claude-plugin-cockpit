@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 · 2026-12-02 · Today ne remontre plus chaque matin les mêmes attentes
+
+- « Sans réponse » (Today) ne montre une attente de tiers que le jour où elle atteint 2 jours ouvrés, celui où la relancer. Avant, toutes les attentes de plus de 2 jours y revenaient chaque matin, la plus vieille en tête.
+- Plus ancienne, l'attente est une ligne « À relancer » du tableau, avec « Ouvrir ↗ » vers la session qui attend ; « Fait » la marque reçue.
+
 ## 0.1.3 · 2026-12-02 · conflits en attente du client, guidage des boutons, tri des questions au client
 
 - Onglet Conflits : l'en-tête compte aussi les conflits en attente du client (« 1 conflit à trancher · 28 en attente du client »). Leur bloc dit ce qu'ils sont (ils ne bloquent ni une fiche ni un push), combien ne sont pas encore posés, et comment les poser (« Préparer les questions au client »). Chaque cas se déplie et se tranche quand le client a répondu de vive voix, ou revient dans ta liste.

@@ -668,8 +668,13 @@ def _lignes():
     except Exception as exc:
         noter(f"mise en route · échec : {exc!r}")
         mise_en_route = None
-    # « Sans réponse » of the morning stand-up: the third-party waits older than two working days, then what the
-    # morning point read itself (mails of the PM without an answer), when it writes some.
+    # « Sans réponse » of the morning stand-up: the third-party waits that reach two working days today, then what the
+    # morning point read itself (mails of the PM without an answer), when it writes some. The older waits are lines
+    # « À relancer » of the board (PM, 2026-12-01), not of Today.
+    try:
+        plus['a_relancer'] = parc.a_relancer(e, maintenant)
+    except Exception as exc:
+        noter(f"à relancer · échec : {exc!r}")
     if isinstance(matin, dict):
         try:
             matin['sans_reponse'] = parc.sans_reponse(e, maintenant) + [dict(x, matin=True) for x in matin.get('sans_reponse') or []

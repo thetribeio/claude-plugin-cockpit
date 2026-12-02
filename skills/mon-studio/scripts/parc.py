@@ -2496,10 +2496,9 @@ def jours_ouvres_entre(debut, fin):
 SANS_REPONSE_JOURS_OUVRES = 2
 
 
-def sans_reponse(e, maintenant=None):
-    """« Sans réponse » of the morning stand-up (PM, 2026-11-17): what the PM waits for from others for more than two
-    working days, the third-party waits of every chantier still open and not marked « Reçu »."""
-    maintenant = maintenant or e['genere']
+def _attentes_a_relancer(e, maintenant):
+    """The third-party waits of every chantier still open, not marked « Reçu », not already on the board, whose session
+    is not archived, each with its age in working days (`ouvres`)."""
     metas = e.get('_metas') or []
     par_id = {m['id']: m for m in metas if m['id']}
     sortie = []
@@ -2512,10 +2511,25 @@ def sans_reponse(e, maintenant=None):
             # for the PM's own to-do, logged as « blocked »): it leaves with its session.
             if (par_id.get(x['sessionId']) or {}).get('archivee'):
                 continue
-            if jours_ouvres_entre(x['depuis'], maintenant) >= SANS_REPONSE_JOURS_OUVRES:
-                sortie.append({'cle': x['cle'], 'titre': x['texte'], 'qui': '', 'projet': projet,
-                               'session': x['sessionId'], 'depuis': int(x['depuis'] * 1000)})
+            sortie.append({'cle': x['cle'], 'titre': x['texte'], 'qui': '', 'projet': projet, 'dossier': dossier,
+                           'session': x['sessionId'], 'depuis': int(x['depuis'] * 1000),
+                           'ouvres': jours_ouvres_entre(x['depuis'], maintenant)})
     return sorted(sortie, key=lambda x: x['depuis'])
+
+
+def sans_reponse(e, maintenant=None):
+    """« Sans réponse » of the morning stand-up: the third-party waits that become worth a reminder today, i.e. that reach
+    two working days today. Today shows what happens today (PM, 2026-12-01: the same five waits of 5 to 19 days came
+    back every morning, oldest first); the day after, the wait is a line of the board (a_relancer)."""
+    maintenant = maintenant or e['genere']
+    return [x for x in _attentes_a_relancer(e, maintenant) if x['ouvres'] == SANS_REPONSE_JOURS_OUVRES]
+
+
+def a_relancer(e, maintenant=None):
+    """The third-party waits past their reminder day (more than two working days): lines « À relancer » of the board
+    (PM, 2026-12-01), until « Reçu » or the end of the wait in its session."""
+    maintenant = maintenant or e['genere']
+    return [x for x in _attentes_a_relancer(e, maintenant) if x['ouvres'] > SANS_REPONSE_JOURS_OUVRES]
 
 
 def vue_projet(e, dossier, maintenant=None):

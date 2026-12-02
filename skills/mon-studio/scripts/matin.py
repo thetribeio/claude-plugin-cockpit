@@ -37,7 +37,8 @@ docs/consigne-point-du-matin.md). Mon Studio le lit et l'affiche, rien d'autre. 
     reunions_sans_cr   [{cle, projet, titre, date, lien}]   (lues par projets.py : lignes `reunion`)
     sans_reponse       [{cle, titre, qui, projet, depuis, lien}]   ce que le PM attend des autres depuis plus de 2 jours
                        ouvrés (ses mails ou messages restés sans réponse), à relancer. Dans « Sans réponse » de Today,
-                       avec les attentes de tiers des chantiers ; « Fait » le retire.
+                       avec les attentes de tiers des chantiers qui atteignent 2 jours ouvrés aujourd'hui (plus
+                       anciennes, elles sont au tableau : « À relancer ») ; « Fait » le retire.
     brouillons         [{cle, projet, outil (gmail|slack), destinataire, objet, depuis, lien}]
                        les brouillons posés par une session et pas envoyés depuis plus d'un jour ouvré (relevés par le
                        hook hooks/brouillons.py dans .parc/brouillons.json, vérifiés dans Gmail par la tâche du matin).
