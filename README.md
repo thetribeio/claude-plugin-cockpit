@@ -50,13 +50,14 @@ Les pages projet se remplissent à partir de ton Studio au format du plugin `stu
 | Plusieurs sujets avancent en même temps sur un Studio | La vue projet de Mon Studio (bouton « Vue projet ») |
 | Un document du Studio présente encore une règle qu'une source plus récente a changée | `/cockpit:conflits`, dans la session « <Projet> · Conflits Studio » du Studio |
 | Voir les conflits ouverts d'un projet | L'onglet « Conflits » de sa vue projet, ou `/cockpit:conflits` |
+| Préparer les questions que seul le client peut trancher (questionnaire, séance) | `/cockpit:questions-client`, dans une session du Studio : relevé, page de tri privée, rien n'est envoyé |
 | Arrêter Mon Studio | `/cockpit:mon-studio`, puis « désactive Mon Studio » |
 
 Au quotidien, aucune commande : la page épinglée se relit seule, toutes les 15 secondes environ, tant qu'elle est ouverte. À l'ouverture, elle montre aussitôt le dernier tableau calculé, puis le tableau frais quelques secondes après.
 
 ## Le premier geste
 
-0. Installer le plugin. Tant qu'il n'est pas au catalogue thetribe, il s'installe depuis ce dépôt (il te faut l'accès au dépôt sur GitHub) : dans une session, `/plugin marketplace add thetribeio/claude-plugin-cockpit` (si l'ajout échoue sur une erreur d'authentification : dans le Terminal, `gh auth login`, puis recommence), puis `/plugin install cockpit@thetribe-cockpit`. Pour une nouvelle version : `/plugin marketplace update thetribe-cockpit`, puis `/plugin update cockpit@thetribe-cockpit`. Une fois au catalogue : depuis le catalogue de plugins de l'app, ou `/plugin install cockpit@thetribe` (après `/plugin marketplace add thetribeio/claude-marketplace-thetribe`).
+0. Installer le plugin depuis le catalogue theTribe : dans le catalogue de plugins de l'app, ou dans une session `/plugin install cockpit@thetribe` (après `/plugin marketplace add thetribeio/claude-marketplace-thetribe` si le catalogue n'est pas encore ajouté). Pour une nouvelle version : `/plugin marketplace update thetribe`, puis `/plugin update cockpit@thetribe`. Sans le catalogue, il s'installe aussi depuis ce dépôt (il te faut l'accès au dépôt sur GitHub) : `/plugin marketplace add thetribeio/claude-plugin-cockpit` (si l'ajout échoue sur une erreur d'authentification : dans le Terminal, `gh auth login`, puis recommence), puis `/plugin install cockpit@thetribe-cockpit`.
 1. Dans une session de l'app : `/cockpit:mon-studio`. Lis ce qu'il va poser, réponds « go ».
 2. Quitte l'app (Cmd+Q) et rouvre-la : elle ne lance le connecteur qu'au démarrage.
 

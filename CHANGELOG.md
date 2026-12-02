@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 · 2026-12-02 · README : questions au client et installation par le catalogue
+
+- Le tableau « Quand lancer quoi » cite `/cockpit:questions-client`.
+- L'installation passe d'abord par le catalogue theTribe (`cockpit@thetribe`) ; l'installation depuis le dépôt reste décrite. Même chose dans `docs/annonce.md`.
+
 ## 0.1.1 · 2026-12-02 · onglet Conflits : les décisions passent aussi quand le Studio est dans Google Drive
 
 - Les boutons de l'onglet Conflits (Remplacer, À confirmer avec le client, Garder tel quel, Valider les recommandations, Revenir, Commenter) enregistrent la décision même quand le Studio est dans Google Drive, que macOS interdit à Mon Studio de modifier. La décision s'affiche aussitôt comme prise, compte compris, et s'écrit dans le Studio au tour suivant d'une session du PM (ou à la passe du matin). « Revenir » sur une décision pas encore écrite l'annule simplement.

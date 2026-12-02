@@ -1,6 +1,6 @@
 {
   "name": "thetribe-cockpit",
-  "description": "Le cockpit du PM, installé depuis son propre dépôt en attendant le catalogue thetribe",
+  "description": "Le cockpit du PM, installé depuis son propre dépôt hors du catalogue thetribe",
   "owner": {
     "name": "theTribe, équipe Produit",
     "url": "https://thetribe.io"
