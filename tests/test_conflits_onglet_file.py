@@ -88,6 +88,19 @@ class DansLaFile(SansDroit):
         self.assertEqual(v['pm'], 1)
         self.inchange()
 
+    def test_a_case_waiting_for_the_client_is_settled_through_the_queue(self):
+        # The client's block of the tab settles through the same queue (2026-12-02): the case leaves its list at once.
+        self.outil('choisir', 'C2', choix='à confirmer avec le client')
+        self.assertEqual([x['id'] for x in self.vue()['attend_client']], ['C2'])
+        self.assertEqual(len(self.file()), 1)
+        r = self.outil('choisir', 'C2', choix='remplacer')
+        self.assertTrue(r['ok'], r)
+        v = self.vue()
+        self.assertEqual(v['attend_client'], [])
+        self.assertNotIn('C2', [x['id'] for x in v['ouverts']])
+        self.assertIn('remplacer', [x['choix'] for x in v['journal']])
+        self.inchange()
+
     def test_the_same_choice_again_is_not_queued_twice_and_another_is_refused(self):
         self.outil('choisir', 'C1', choix='remplacer')
         r = self.outil('choisir', 'C1', choix='remplacer')

@@ -34,6 +34,14 @@ Le script : `python3 "${CLAUDE_PLUGIN_ROOT}/skills/conflits/scripts/conflits.py"
 
 Tout nombre de conflits dit au PM ou écrit (réponse, brief, titre de question, message à une autre session) se relit dans le registre au moment de le dire : `conflits.py compte <studio>` rend une ligne (« 22 conflits attendent ta décision (8 évidents, 14 à trancher un par un), 36 attendent le client, relu le … »). Le chiffre de tête est ce qui attend le PM lui-même : les cas ouverts sans « Attend : client ». Mon Studio (onglet Conflits, relance, point du matin) montre le même, lu par la même fonction du registre. Jamais un nombre recopié d'un brief, d'un message précédent ou d'un fichier de Mon Studio : `~/Mon Studio/.parc/conflits-semaine.json` compte les sujets que la passe a relus (`sujets_relus`), pas des conflits (le 27/11, 119 sujets relus ont été cités comme 119 conflits ouverts ; le registre en avait 14). Quand on te demande seulement combien de conflits sont ouverts, depuis n'importe quelle session : `compte`, redis sa ligne, et rien d'autre (ni « Où ça tourne », ni lecture du Studio).
 
+## Avant une fiche epic ou un push : seuls les cas du PM bloquent (PM, 2026-12-02)
+
+Une session qui rédige ou pousse une fiche epic lit d'abord `conflits.py ouverts <studio> --epic EP-nnn` (sans `--epic` pour tout le Studio). La sortie a deux groupes :
+- **« À trancher par toi (n) »** : seuls ces cas bloquent. Les poser au PM en une question numérotée, ou les lui laisser dans l'onglet Conflits de Mon Studio.
+- **« En attente du client (n) »** : ils ne bloquent jamais, ni la fiche ni le push pour relecture. Ils vont dans les « Points d'attention » de la fiche, notés « à confirmer par le client », et le push continue. Chaque ligne dit où il en est (« dans le questionnaire du JJ/MM », « gardé pour une séance (…) », « pas encore posé ») : s'il en reste « pas encore posé », la session suggère au PM `/cockpit:questions-client` dans son « À trancher » (jamais lancée par la session elle-même). Ne dis jamais au PM « n conflits ouverts, je n'ai rien poussé » à cause d'eux : ils attendent le client, pas lui.
+
+Les cas transverses et ceux pas encore rattachés à une epic sont comptés à part, pas listés. Quand le client a répondu, le PM tranche le cas comme les autres (`trancher`, ou l'onglet Conflits) : il sort alors des deux groupes.
+
 ## `/cockpit:conflits` : les cas ouverts
 
 Après « Où ça tourne » :
@@ -73,7 +81,7 @@ Seulement sur cette commande, tapée ou collée par le PM : `/cockpit:conflits` 
 
 ## 2 · Les cas ouverts
 
-`conflits.py attente <studio>` d'abord : les marquages sûrs que la passe du matin a préparés (ils attendent ton go groupé : `conflits.py ecrire <plan de la passe> --pm <prénom>`), le nombre de cas évidents et de vraies décisions, et une ligne « Tickets : … » quand des corrections de tickets attendent (brouillons à valider, tickets validés à pousser, conflits tranchés dont les tickets restent à chercher) : enchaîne alors sur l'usage 5, en tête de la réponse si des tickets validés attendent les heures ouvrées. Puis, si le PM veut le détail, `conflits.py ouverts <studio>` : une ligne par conflit ouvert, par son titre, puis ceux qui ne se lisent pas. Ces commandes notent que le PM a vu les cas : la pastille « nouveaux » de Mon Studio s'éteint. Rends-les tels quels. Un conflit illisible ne bloque pas les autres : dis au PM lequel, par son titre.
+`conflits.py attente <studio>` d'abord : les marquages sûrs que la passe du matin a préparés (ils attendent ton go groupé : `conflits.py ecrire <plan de la passe> --pm <prénom>`), le nombre de cas évidents et de vraies décisions, et une ligne « Tickets : … » quand des corrections de tickets attendent (brouillons à valider, tickets validés à pousser, conflits tranchés dont les tickets restent à chercher) : enchaîne alors sur l'usage 5, en tête de la réponse si des tickets validés attendent les heures ouvrées. Puis, si le PM veut le détail, `conflits.py ouverts <studio>` : une ligne par conflit ouvert, par son titre, en deux groupes (« À trancher par toi », « En attente du client »), puis ceux qui ne se lisent pas. Ces commandes notent que le PM a vu les cas : la pastille « nouveaux » de Mon Studio s'éteint. Rends-les tels quels. Un conflit illisible ne bloque pas les autres : dis au PM lequel, par son titre.
 
 ## 3 · Les décisions du PM
 

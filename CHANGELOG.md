@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 · 2026-12-02 · conflits en attente du client, guidage des boutons, tri des questions au client
+
+- Onglet Conflits : l'en-tête compte aussi les conflits en attente du client (« 1 conflit à trancher · 28 en attente du client »). Leur bloc dit ce qu'ils sont (ils ne bloquent ni une fiche ni un push), combien ne sont pas encore posés, et comment les poser (« Préparer les questions au client »). Chaque cas se déplie et se tranche quand le client a répondu de vive voix, ou revient dans ta liste.
+- Les boutons ↗ de l'onglet Conflits affichent, après le clic, « Commande copiée : colle-la et envoie-la » et ce qui va se passer. « Tickets à corriger » dit en clair ce que fait Claude et ce que tu valides.
+- Une session qui écrit la fiche d'une epic sépare les conflits à trancher par le PM de ceux qui attendent le client : seuls les premiers bloquent ; les seconds vont en points d'attention « à confirmer par le client » (`conflits.py ouverts --epic`).
+- Tri des questions au client : « Écartée » est remplacé par « Confirmer la décision tranchée » et « Sans objet : clôturer la question », qui ferment chacun la question dans le Studio ; une légende et une ligne par carte disent ce que chaque choix écrira. Un tri déjà enregistré « Écartée » est relu et listé à l'inscription.
+- README : « Ce que tu fais dans l'onglet Conflits ».
+
 ## 0.1.2 · 2026-12-02 · README : questions au client et installation par le catalogue
 
 - Le tableau « Quand lancer quoi » cite `/cockpit:questions-client`.

@@ -46,7 +46,7 @@ class Tri(T.Base):
         return self.questions.read_text(encoding='utf-8')
 
 
-class LesQuatreSorties(Tri):
+class LesSorties(Tri):
     def test_a_question_sent_to_the_client_gets_its_bullet_and_stays_open_for_the_script(self):
         code, out = self.inscrire({'QO-004': {'sortie': 'client'}})
         self.assertEqual(code, 0)
@@ -78,14 +78,15 @@ class LesQuatreSorties(Tri):
         self.assertTrue(d['tranchee'])
         self.assertEqual(self.fichier()['questions'][0]['reponse'], 'oui, une heure, à confirmer avec le client')
 
-    def test_a_question_set_aside_writes_only_the_json(self):
-        avant = self.texte()
-        registre_avant = registre.chemin_du_studio(self.studio).read_bytes()
-        self.inscrire({'QO-004': {'sortie': 'ecartee'}, 'C2': {'sortie': 'ecartee'}})
-        self.assertEqual(self.texte(), avant)
-        self.assertEqual([q['sortie'] for q in self.fichier()['questions']], ['ecartee', 'ecartee'])
+    def test_the_former_output_ecartee_is_read_as_sans_objet_without_a_reference(self):
+        code, out = self.inscrire({'QO-004': {'sortie': 'ecartee'}, 'C2': {'sortie': 'ecartee'}})
+        self.assertEqual(code, 0)
+        self.assertEqual([q['sortie'] for q in self.fichier()['questions']], ['sans_objet', 'sans_objet'])
+        self.assertIn('clôturée au tri du 01/12/2026', self.texte())
         self.assertNotIn('C2', self.ids())
-        self.assertEqual(registre.chemin_du_studio(self.studio).read_bytes(), registre_avant)
+        self.assertEqual(self.cas('C2')['etat'], 'tranché')
+        self.assertIn("Ancienne sortie « Écartée » lue comme « Sans objet » : QO-004", out)
+        self.assertIn("Ancienne sortie « Écartée » lue comme « Sans objet » : C2", out)
 
     def test_a_conflict_sent_to_the_client_and_its_duplicates_wait_for_the_client_once(self):
         # QO-002 groups C1 (already waiting): sort the question, C1 stays; C2 is sent alone
@@ -124,7 +125,7 @@ class LesQuatreSorties(Tri):
         self.inscrire({'C2': {'sortie': 'pm', 'choix': 'garder'}})
         code, out = self.inscrire({'C2': {'sortie': 'pm', 'choix': 'remplacer'}, 'QO-004': {'sortie': 'ecartee'}})
         self.assertIn("C2 : le conflit n'est plus ouvert", out)
-        self.assertEqual({q['id']: q['sortie'] for q in self.fichier()['questions']}, {'C2': 'pm', 'QO-004': 'ecartee'})
+        self.assertEqual({q['id']: q['sortie'] for q in self.fichier()['questions']}, {'C2': 'pm', 'QO-004': 'sans_objet'})
         self.assertEqual(next(q for q in self.fichier()['questions'] if q['id'] == 'C2')['choix'], 'garder')
 
 
@@ -221,10 +222,6 @@ class Essai(Tri):
         self.assertIn('C2 serait tranché', out)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class UnNumeroPorteDeuxFois(Tri):
     """A Studio may write the same number on two questions (two QO-109 on a real one, 2026-12-01): each keeps its own
     card, its own row and its own bullet."""
@@ -300,3 +297,149 @@ class LaPageDeTri(T.Base):
         self.assertEqual(c['titre'], 'Gras </script><b>x')
         self.assertEqual(c['question'], 'q code')
         self.assertTrue(c['deja']['tranchee'])
+
+
+DEJA = {'tranchee': True, 'partielle': False, 'motif': 'citée par PRJ-12 (2026-11-20) : un relevé toutes les deux heures', 'ref': 'PRJ-12', 'par': 'modele'}
+
+
+class ConfirmerOuSansObjet(Tri):
+    """PM decision Q4 (2026-12-02): « Écartée » is replaced by « Confirmer la décision tranchée » and « Sans objet »."""
+    def setUp(self):
+        super().setUp()
+        d = pathlib.Path(self.studio) / qc.DOSSIER / 'tri' / f'{QUESTIONNAIRE}.candidates.json'
+        x = json.loads(d.read_text(encoding='utf-8'))
+        for c in x['candidates']:
+            if c['id'] in ('QO-004', 'C2', 'QO-008'):
+                c['deja_tranchee'] = dict(DEJA)
+        d.write_text(json.dumps(x), encoding='utf-8')
+
+    def maj(self, code):
+        return next(e for e in qc.conflits.entrees(self.texte(), 'p') if e['code'] == code)['majs'][-1]['texte']
+
+    def test_a_confirmed_question_is_closed_with_the_reference_and_seen_as_closed(self):
+        code, out = self.inscrire({'QO-004': {'sortie': 'confirmee'}})
+        self.assertEqual(code, 0)
+        self.assertIn('(tri des questions client, Camille) : tranchée par PRJ-12 : un relevé toutes les deux heures.', self.texte())
+        self.assertNotIn('citée par', self.maj('QO-004'))
+        d = qc.tranchee_sans_modele({'id': 'QO-004', 'type': 'question', 'majs': [self.maj('QO-004')], 'date': '2026-10-12'}, [])
+        self.assertTrue(d['tranchee'])
+        self.assertEqual(self.fichier()['questions'][0]['ref'], 'PRJ-12')
+        self.assertIn('1 décisions confirmées', out)
+        self.assertNotIn('QO-004', self.ids())
+
+    def test_a_question_without_a_reference_cannot_be_confirmed(self):
+        code, out = self.inscrire({'QO-006': {'sortie': 'confirmee'}})
+        self.assertIn('Pas pris en compte : QO-006 (pas de décision citée', out)
+        self.assertFalse((pathlib.Path(self.studio) / qc.DOSSIER / f'{QUESTIONNAIRE}.json').exists())
+
+    def test_a_question_without_object_is_closed_and_seen_as_closed(self):
+        self.inscrire({'QO-006': {'sortie': 'sans_objet'}})
+        self.assertIn('(tri des questions client, Camille) : sans objet, clôturée au tri du 01/12/2026.', self.texte())
+        d = qc.tranchee_sans_modele({'id': 'QO-006', 'type': 'question', 'majs': [self.maj('QO-006')], 'date': '2026-10-12'}, [])
+        self.assertTrue(d['tranchee'])
+        self.assertNotIn('QO-006', self.ids())
+        # nothing deleted: the entry is still in the file
+        self.assertIn('## QO-006', self.texte())
+
+    def test_a_confirmed_conflict_is_settled_with_the_choice_the_pm_gives(self):
+        code, out = self.inscrire({'C2': {'sortie': 'confirmee', 'choix': 'remplacer'}})
+        self.assertEqual(self.cas('C2')['etat'], 'tranché')
+        self.assertIn("conflit C2 tranché d'après PRJ-12 (la nouvelle valeur vaut)", out)
+
+    def test_a_confirmed_conflict_without_a_choice_stays_open_and_is_reported(self):
+        avant = registre.chemin_du_studio(self.studio).read_bytes()
+        code, out = self.inscrire({'C2': {'sortie': 'confirmee'}})
+        self.assertEqual(registre.chemin_du_studio(self.studio).read_bytes(), avant)
+        self.assertIn('C2 : confirmé par PRJ-12, mais la valeur que cette décision retient', out)
+        self.assertEqual(self.cas('C2')['etat'], 'ouvert')
+
+    def test_a_conflict_without_object_is_settled_simple_discussion(self):
+        code, out = self.inscrire({'C2': {'sortie': 'sans_objet'}})
+        self.assertEqual(self.cas('C2')['etat'], 'tranché')
+        self.assertEqual(self.fichier()['questions'][0]['choix'], 'garder')
+        self.assertIn('conflit C2 réglé sans objet', out)
+
+    def test_the_trial_says_what_would_be_done_and_writes_nothing(self):
+        avant = F.snapshot(self.studio)
+        code, out = self.inscrire({'QO-004': {'sortie': 'confirmee'}, 'QO-006': {'sortie': 'sans_objet'},
+                                   'C2': {'sortie': 'confirmee'}}, args=['--essai'])
+        self.assertEqual(F.snapshot(self.studio), avant)
+        self.assertIn('QO-004 serait fermée dans le Studio, avec PRJ-12 comme réponse', out)
+        self.assertIn('QO-006 serait fermée dans le Studio comme sans objet', out)
+        self.assertIn('C2 resterait ouvert', out)
+
+    def test_the_former_ecartee_with_a_reference_is_read_as_confirmee_and_listed(self):
+        code, out = self.inscrire({'QO-004': {'sortie': 'ecartee'}})
+        self.assertEqual(self.fichier()['questions'][0]['sortie'], 'confirmee')
+        self.assertIn('tranchée par PRJ-12', self.texte())
+        self.assertIn("Ancienne sortie « Écartée » lue comme « Confirmer la décision tranchée » : QO-004", out)
+
+    def test_a_file_already_written_with_ecartee_stays_valid_and_keeps_the_question_out(self):
+        f = pathlib.Path(self.studio) / qc.DOSSIER / '2026-11-30.json'
+        f.write_text(json.dumps({'version': 1, 'questionnaire': '2026-11-30', 'date': '2026-11-30',
+                                 'questions': [{'id': 'QO-006', 'sortie': 'ecartee', 'type': 'question', 'titre': 'x', 'doublons': []}]}),
+                     encoding='utf-8')
+        self.assertNotIn('QO-006', self.ids())
+
+    def test_a_date_reference_is_written_as_the_decision_of_that_day(self):
+        d = pathlib.Path(self.studio) / qc.DOSSIER / 'tri' / f'{QUESTIONNAIRE}.candidates.json'
+        x = json.loads(d.read_text(encoding='utf-8'))
+        for c in x['candidates']:
+            if c['id'] == 'QO-004':
+                c['deja_tranchee']['ref'] = '2026-11-20'
+        d.write_text(json.dumps(x), encoding='utf-8')
+        self.inscrire({'QO-004': {'sortie': 'confirmee'}})
+        self.assertIn('tranchée par la décision du 20/11/2026 :', self.texte())
+
+
+class LaPage(Tri):
+    """The private sorting page: labels, legend, the line under each card's buttons, the default proposal."""
+    def page(self, candidates):
+        import page_tri
+        sortie = pathlib.Path(self.tmp.name) / 'tri.html'
+        d = pathlib.Path(self.studio) / qc.DOSSIER / 'tri'
+        for c in candidates:
+            if c['id'] == 'QO-004':
+                c['deja_tranchee'] = dict(DEJA)
+        f = pathlib.Path(self.tmp.name) / 'liste.json'
+        f.write_text(json.dumps({'candidates': candidates}), encoding='utf-8')
+        page_tri.generer(self.studio, sortie, f, QUESTIONNAIRE)
+        return sortie.read_text(encoding='utf-8')
+
+    def setUp(self):
+        super().setUp()
+        import sys
+        sys.path.insert(0, str(T.ROOT / 'skills' / 'questions-client' / 'scripts'))
+
+    def test_labels_legend_and_helper_lines(self):
+        html = self.page(self.releve()['candidates'])
+        for libelle in ('Confirmer la décision tranchée', 'Sans objet : clôturer la question'):
+            self.assertIn(libelle, html)
+        self.assertNotIn('Écartée', html)
+        self.assertIn('id="legende"', html)
+        self.assertIn('Elle sera fermée dans le Studio, avec', html)
+        self.assertIn('Elle sera fermée dans le Studio comme sans objet ; elle ne reviendra plus.', html)
+        self.assertIn('Rien n\'est effacé', html)
+        self.assertIn("'effet'", html)
+
+    def test_the_default_proposal_for_a_settled_card_is_confirmee_and_needs_a_reference(self):
+        html = self.page(self.releve()['candidates'])
+        self.assertIn("c.deja.tranchee && !c.deja.partielle && c.deja.ref ? 'confirmee' : 'client'", html)
+        self.assertIn("b.disabled = true", html)
+        self.assertIn("r.sortie === 'ecartee' ? Object.assign({}, r, { sortie: refDeja(c) ? 'confirmee' : 'sans_objet'", html)
+
+    def test_the_card_carries_the_reference(self):
+        import page_tri
+        c = next(c for c in self.releve()['candidates'] if c['id'] == 'QO-004')
+        c['deja_tranchee'] = dict(DEJA)
+        self.assertEqual(page_tri.carte(c)['deja']['ref'], 'PRJ-12')
+
+
+class UneQuestionFermeeNeRevientPas(Tri):
+    def test_closed_questions_are_not_proposed_again_by_either_output(self):
+        self.inscrire({'QO-006': {'sortie': 'sans_objet'}})
+        self.assertNotIn('QO-006', self.ids())
+
+
+if __name__ == '__main__':
+    unittest.main()

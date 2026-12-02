@@ -8,7 +8,7 @@ The candidates are those of `questions_client.py deja-tranche --json` (--candida
 without any model (`releve`). They are kept in projet/.questions-client/tri/<questionnaire>.candidates.json, the list
 `questions_client.py inscrire` reads back with the PM's sort. Claude publishes the page as a private Artifact with the
 `db` capability; the PM's sort lives in the page's database, collection « tri », one document per candidate id:
-{sortie: client|seance|pm|ecartee, seance?, seance_libelle?, reponse?, choix?: remplacer|garder, maj}.
+{sortie: client|seance|pm|confirmee|sans_objet (ecartee: the former output, read back by `inscrire`), seance?, seance_libelle?, reponse?, choix?: remplacer|garder, maj}.
 """
 import argparse
 import datetime as dt
@@ -89,8 +89,8 @@ def main(argv=None):
         return 2
     n, garde = generer(a.studio, a.sortie, a.candidates, a.questionnaire)
     proposees = sum(1 for c in json.loads(garde.read_text(encoding='utf-8'))['candidates']
-                    if (c.get('deja_tranchee') or {}).get('tranchee') and not (c.get('deja_tranchee') or {}).get('partielle'))
-    print(f"Page de tri prête : {n} questions, dont {proposees} proposées « Écartée » (déjà tranchées), "
+                    if qc.reference_deja(c) and not (c.get('deja_tranchee') or {}).get('partielle'))
+    print(f"Page de tri prête : {n} questions, dont {proposees} proposées « Confirmer la décision tranchée » (déjà tranchées), "
           f"les autres proposées « Client ». Liste gardée dans {garde.relative_to(pathlib.Path(a.studio))}.")
     return 0
 

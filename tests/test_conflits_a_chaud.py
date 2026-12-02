@@ -358,13 +358,6 @@ class LesCasQuiAttendentLeClient(Base):
         code, out = self.cli('valider', self.plan(), '--studio', self.studio, '--pm', 'Camille')
         self.assertEqual(self.cas('C2')['etat'], 'tranché')
 
-    def test_ouverts_still_lists_them_marked(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
-        code, out = self.cli('ouverts', self.studio)
-        lignes = out.splitlines()
-        self.assertTrue(any('écrans des sondes' in l and l.endswith('attend le client') for l in lignes), out)
-        self.assertFalse(any('Date du comité' in l and 'attend le client' in l for l in lignes), out)
-
     def test_the_model_is_given_the_start_of_each_epic_sheet(self):
         (pathlib.Path(self.studio) / 'backlog' / f'{EP}-001-creer-site' / 'fiche-epic' / 'fiche-epic.md').write_text(
             FICHE_COMPLETE, encoding='utf-8')
@@ -449,6 +442,113 @@ class LAttenteDuClient(Base):
         self.cli('rouvrir', self.studio, 'C1')
         f = self.cas('C1')['file']
         self.assertEqual((self.cas('C1')['etat'], f['epic'], f['attend']), ('ouvert', f'{EP}-001', 'client'))
+
+
+class OuvertsEnDeuxGroupes(Base):
+    """`ouverts`: « À trancher par toi » (the PM's, as `compte` counts them) then « En attente du client », optionally
+    for one epic; and `trancher` on a case that waits for the client (PM, 2026-12-02)."""
+
+    def groupes(self, out):
+        tete = [i for i, l in enumerate(out.splitlines()) if l.startswith(('À trancher par toi', 'En attente du client'))]
+        lignes = out.splitlines()
+        return lignes[tete[0]], lignes[tete[0] + 1:tete[1]], lignes[tete[1]], lignes[tete[1] + 1:]
+
+    def test_two_groups_and_the_same_count_as_compte(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))               # C1 and C4 wait for the client
+        code, out = self.cli('ouverts', self.studio)
+        self.assertEqual(code, 0, out)
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual(h1, 'À trancher par toi (2) :')
+        self.assertTrue(h2.startswith('En attente du client (2) : ne bloquent pas une fiche ni un push'), h2)
+        self.assertIn('« à confirmer par le client »', h2)
+        self.assertEqual(len(pm), conflits.compte(self.studio)['pm'])
+        self.assertTrue(any('Date du comité' in l for l in pm), out)
+        self.assertTrue(any('écrans des sondes' in l for l in client), out)
+        self.assertFalse(any('attend le client' in l for l in out.splitlines()), out)   # no trailing mark any more
+        self.assertNotIn('C1', out)
+
+    def test_nothing_waits_for_the_client(self):
+        code, out = self.cli('ouverts', self.studio)
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual((h1, len(pm), client), ('À trancher par toi (4) :', 4, []))
+        self.assertIn('En attente du client (0)', h2)
+
+    def test_epic_filter_lists_one_epic_and_counts_the_others_apart(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        code, out = self.cli('ouverts', self.studio, '--epic', f'{EP}-001')
+        self.assertEqual(code, 0, out)
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual((h1.split(' : ')[0], pm), (f"À trancher par toi (0) de l'epic {EP}-001", []))
+        self.assertIn('(2)', h2)
+        self.assertEqual(len([l for l in client if l.startswith('«')]), 2)
+        self.assertIn('transverse : 1 à trancher par toi, 0 en attente du client', out)
+        self.assertNotIn('Date du comité', '\n'.join(client))               # the transverse case is not listed
+        code, out = self.cli('ouverts', self.studio, '--epic', f'{EP}-002')
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual((len([l for l in pm if l.startswith('«')]), [l for l in client if l.startswith('«')]), (1, []))
+        self.assertIn('Alarme de température', '\n'.join(pm))
+        self.assertTrue(h2.startswith('En attente du client (0)'), h2)
+        code, out = self.cli('ouverts', self.studio, '--epic', f'{EP}-003')    # an epic no case belongs to
+        self.assertIn('À trancher par toi (0)', out)
+
+    def test_epic_filter_is_read_as_an_epic_number(self):
+        code, out = self.cli('ouverts', self.studio, '--epic', 'ep-001 · Créer un site')
+        self.assertEqual(code, 0, out)
+        code, out = self.cli('ouverts', self.studio, '--epic', 'créer un site')
+        self.assertEqual(code, 2)
+        self.assertIn('EP-nnn', out)
+
+    def test_a_group_of_duplicates_counts_once_as_compte_does(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        registre.ecrire_groupes(self.studio, {'C1': ['C4']}, 'test')        # C4 attached to C1: both wait for the client
+        code, out = self.cli('ouverts', self.studio)
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual(h2.split(' : ')[0], 'En attente du client (1)')
+        self.assertEqual(len([l for l in client if l.startswith('«')]), 1)
+        self.assertEqual(conflits.compte(self.studio)['client'], 1)
+
+    def test_each_client_case_says_where_it_stands(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))               # C1 and C4 wait for the client
+        code, out = self.cli('ouverts', self.studio)                       # no .questions-client folder: tolerated
+        self.assertEqual(len([l for l in out.splitlines() if l.endswith('pas encore posé')]), 2, out)
+        self.assertIn('Pour les poser au client : /cockpit:questions-client', out)
+        d = pathlib.Path(self.studio) / 'projet' / '.questions-client'
+        d.mkdir(parents=True)
+        (d / '2026-12-02.json').write_text(json.dumps({'version': 1, 'questionnaire': '2026-12-02', 'date': '2026-12-02',
+            'questions': [{'id': 'C1', 'sortie': 'client', 'doublons': []},
+                          {'id': 'C4', 'sortie': 'seance', 'seance': 'affinage', 'doublons': []}]}), encoding='utf-8')
+        (d / 'casse.json').write_text('{pas du json', encoding='utf-8')
+        code, out = self.cli('ouverts', self.studio)
+        self.assertTrue(any('écrans des sondes' in l and l.endswith('dans le questionnaire du 02/12') for l in out.splitlines()), out)
+        self.assertTrue(any('déclaration avant plan' in l and l.endswith('gardé pour une séance (affinage)')
+                            for l in out.splitlines()), out)
+        self.assertNotIn('questions-client', out)                          # nothing left to ask: no suggestion
+
+    def test_trancher_a_case_that_waits_for_the_client(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.assertEqual(self.cas('C1')['file']['attend'], 'client')
+        code, out = self.cli('trancher', self.studio, 'C1', 'remplacer', '--pm', 'Camille')
+        self.assertEqual(code, 0, out)
+        c = self.cas('C1')
+        self.assertEqual((c['etat'], c['tranche']['choix']), ('tranché', 'remplacer'))
+        # the leftover `Attend` line is inert: a settled case is in neither group nor in any count
+        code, out = self.cli('ouverts', self.studio)
+        self.assertNotIn('écrans des sondes', out)
+        h1, pm, h2, client = self.groupes(out)
+        self.assertEqual(h2.split(' : ')[0], 'En attente du client (1)')
+        k = conflits.compte(self.studio)
+        self.assertEqual((k['ouverts'], k['pm'], k['client']), (3, 2, 1))
+        self.assertNotIn('écrans des sondes', json.dumps(registre.etat_du_registre(
+            self.chemin.read_text(encoding='utf-8'))['ouverts']))
+        # and the answer can be taken back as for any case
+        self.cli('rouvrir', self.studio, 'C1')
+        self.assertEqual(self.cas('C1')['etat'], 'ouvert')
+
+    def test_trancher_the_same_case_by_its_title_words(self):
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        code, out = self.cli('trancher', self.studio, 'déclaration avant plan', 'à confirmer avec le client', '--pm', 'Camille')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.cas('C4')['etat'], 'tranché')
 
 
 class LeCompte(Base):

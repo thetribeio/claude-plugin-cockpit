@@ -35,6 +35,8 @@ header { display:grid; gap:8px }
 .age strong { font-weight:600 }
 .age .droite { margin-left:auto }
 .banner { padding:12px 14px; border-radius:8px; border:1px solid var(--risk); color:var(--risk); background:var(--panel); font-weight:500; display:flex; flex-wrap:wrap; gap:10px; align-items:center }
+.notice-copie { padding:12px 14px; border-radius:8px; border:1px solid var(--line); background:var(--soft); color:var(--ink); font-weight:500 }
+.notice-copie p { margin:0 } .notice-copie p + p { margin-top:4px; font-weight:400 }
 .banner button { font:500 14px var(--f-body); color:var(--ink); background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:4px 12px; cursor:pointer }
 .note { padding:10px 14px; border-radius:8px; border:1px dashed var(--wait); background:var(--panel); color:var(--ink); font-size:14px }
 .boite { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden }
@@ -335,6 +337,7 @@ tr.retiree .titre { text-decoration:line-through }
     <h1 id="titre-page">Mon Studio</h1>
     <div id="age" class="age"><span class="dot"></span><span><strong id="age-texte">Lecture…</strong> <span class="muted" id="age-date"></span></span><span class="droite" id="compte"></span></div>
   </header>
+  <div class="notice-copie" id="notice-copie" role="status" aria-live="polite" hidden></div>
   <div class="banner" id="alerte" hidden><span id="alerte-texte"></span><button type="button" id="alerte-bouton" hidden>Autoriser</button></div>
   <p class="note" id="sans-transcript" hidden></p>
   <p class="note" id="note-attentes" hidden></p>
@@ -1361,7 +1364,7 @@ tr.retiree .titre { text-decoration:line-through }
   function boutonPreparerConflits(c) {
     var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
     if (!sid || !etat.mcp || c.verification !== "jamais" || (c.premiere && c.premiere.pret)) return "";
-    return ' <button type="button" class="voir" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage préparer" title="Ouvre la session, texte copié : colle-le, l\'aperçu se prépare sans rien te demander d\'autre que le coût">Préparer l\'aperçu ↗</button>';
+    return ' <button type="button" class="voir" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage préparer" data-apres="Ensuite : le relevé des conflits de tout le Studio se prépare, le coût t\'est annoncé avant ton go ; tu valides l\'aperçu quand tu veux." title="Ouvre la session, texte copié : colle-le, l\'aperçu se prépare sans rien te demander d\'autre que le coût">Préparer l\'aperçu ↗</button>';
   }
   // The global « Conflits » tab still points at the Studio's conflicts session.
   function boutonSessionConflits(c) {
@@ -1369,7 +1372,7 @@ tr.retiree .titre { text-decoration:line-through }
   }
   function boutonVerifierConflits(c) {
     if (!c.session_studio || !etat.mcp || c.verification !== "jamais" || (c.session && c.session.sessionId)) return "";
-    return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits-rattrapage" title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle crée la session des conflits">Vérifier ce Studio ↗</button>';
+    return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits-rattrapage" data-apres="Ensuite : Claude crée la session des conflits et relève tout le Studio ; le coût t\'est annoncé avant ton go." title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle crée la session des conflits">Vérifier ce Studio ↗</button>';
   }
   function boutonSessionConflitsSeul(c) {
     if (c.session && c.session.sessionId) {
@@ -1381,7 +1384,7 @@ tr.retiree .titre { text-decoration:line-through }
     // No live session of the conflicts (2026-11-27: the tab opened an archived ingestion run): the Studio's most recent
     // session, the command copied, which opens the one where the PM settles.
     if (c.session_studio && etat.mcp) {
-      return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits" title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle ouvre la session où tu tranches">Trancher dans une session ↗</button>';
+      return '<button type="button" class="aller" data-sid="' + esc(c.session_studio) + '" data-copier="/cockpit:conflits" data-apres="Ensuite : la session reprend tes conflits ouverts, un par un, et te demande ta décision." title="Ouvre la session la plus récente du Studio, texte copié : colle-le, elle ouvre la session où tu tranches">Trancher dans une session ↗</button>';
     }
     return "Pas encore de session « " + esc(c.titre_session) + " ». Pour la créer : ouvre une session dans le dossier du Studio et lance <code>" + esc(c.commande || "/cockpit:conflits") + "</code>.";
   }
@@ -1389,13 +1392,13 @@ tr.retiree .titre { text-decoration:line-through }
   function boutonTicketsConflits(c) {
     var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
     if (!sid || !etat.mcp) return "Dans une session du Studio : <code>/cockpit:conflits tickets</code>.";
-    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits tickets" title="Ouvre la session, texte copié : colle-le">Corriger les tickets ↗</button>';
+    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits tickets" data-apres="Ensuite : Claude cherche les tickets qui décrivent encore une valeur remplacée (coût annoncé, ton go), prépare les corrections en brouillon, tu les relis ; rien ne part sans ton go." title="Ouvre la session, texte copié : colle-le">Corriger les tickets ↗</button>';
   }
   // The full pass suggested after the period: the conflicts session, else the Studio's most recent session, the command copied.
   function boutonRepasseConflits(c) {
     var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
     if (!sid || !etat.mcp) return "";
-    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage" title="Ouvre la session, texte copié : colle-le, la passe complète rattrape ce que l\'ingestion n\'a pas vu">Refaire une passe complète ↗</button>';
+    return '<button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:conflits-rattrapage" data-apres="Ensuite : Claude relit tout le Studio pour rattraper ce que l\'ingestion n\'a pas vu ; le coût t\'est annoncé avant ton go." title="Ouvre la session, texte copié : colle-le, la passe complète rattrape ce que l\'ingestion n\'a pas vu">Refaire une passe complète ↗</button>';
   }
   // The passes still run in a session: the first relevé of a Studio never checked, else a full pass (in the header when due).
   function boutonsPassesConflits(c) {
@@ -1412,6 +1415,8 @@ tr.retiree .titre { text-decoration:line-through }
   // checked since (the backlog's survey, a re-read's result), what is being settled and what is open. « Studio à jour »
   // only when nothing is open. No promise of a pass that may not run.
   function jjmm(d) { return String(d || "").slice(0, 5); }
+  // How many cases wait for the client: the register's count, else the rows the tab holds.
+  function clientConflits(c) { return (c && c.client) || ((c && c.attend_client) || []).length || 0; }
   function enteteConflits(c, n, nCas) {
     if (!c || c.lu === false) return "";
     var r = c.relecture || null, b = c.backlog || null, actives = activesConflits(c), enCours = enCoursConflits(c);
@@ -1423,7 +1428,11 @@ tr.retiree .titre { text-decoration:line-through }
         (b.decisions ? ", " + b.decisions + (b.decisions > 1 ? " tranchées" : " tranchée") : ""));
     }
     if (actives.length) parts.push("Tri en cours dans « " + esc(actives[0].titre) + " »" + (actives.length > 1 ? " (+" + (actives.length - 1) + ")" : ""));
-    if (nCas) parts.push(nCas + (nCas > 1 ? " conflits à trancher" : " conflit à trancher"));
+    // The cases waiting for the client are said next to the PM's own (PM, 2026-12-02: 28 were waiting for the client and
+    // the header only said « 1 conflit à trancher »: he thought he had answered everything).
+    var nClient = clientConflits(c);
+    if (nCas) parts.push(nCas + (nCas > 1 ? " conflits à trancher" : " conflit à trancher") + (nClient ? " · " + nClient + " en attente du client" : ""));
+    else if (nClient) parts.push("Rien à trancher pour toi · " + nClient + " en attente du client");
     if (enCours.length) parts.push(enCours.length + (enCours.length > 1 ? " questions de la session" : " question de la session"));
     if (!n && !actives.length && r && r.a_jour && c.dernier_passage) parts[0] = "Studio à jour";
     // Ingestion reports conflicts as it finds them, not all of them: after the period (30 days, settable), a full pass.
@@ -1451,10 +1460,10 @@ tr.retiree .titre { text-decoration:line-through }
     var o = optionsConflit(x).filter(function (o) { return o.recommande; })[0];
     return o ? o.choix : "à confirmer avec le client";
   }
-  function repliable(nom, titre, n, corps) {
+  function repliable(nom, titre, n, corps, suite) {
     var ouvert = !!etat.cf.replis[nom];
     return '<h3 class="cf-repli"><button type="button" data-conflit-replier="' + nom + '" aria-expanded="' + ouvert + '">' +
-      '<span class="cf-chevron" aria-hidden="true">' + (ouvert ? "▾" : "▸") + "</span>" + titre + ' <span class="n">(' + n + ")</span></button></h3>" + (ouvert ? corps : "");
+      '<span class="cf-chevron" aria-hidden="true">' + (ouvert ? "▾" : "▸") + "</span>" + titre + ' <span class="n">(' + n + ")</span>" + (suite ? " · " + esc(suite) : "") + "</button></h3>" + (ouvert ? corps : "");
   }
   function journalConflits(c, sujetsLocaux) {
     var j = ((c && c.journal) || []).filter(function (x) { return !sujetsLocaux[x.sujet]; });
@@ -1466,15 +1475,31 @@ tr.retiree .titre { text-decoration:line-through }
     }).join("") + "</ul>" + (c.tranches > j.length ? '<p class="pour-info">Et ' + (c.tranches - j.length) + " plus anciens, dans le registre des conflits du Studio.</p>" : ""));
   }
   // The cases waiting for the client (« Attend : client », 2026-11-29): not the PM's to settle, never in his count;
-  // folded, titles only. One sent here a moment ago is under « Tranché à l'instant » (with « Revenir ») until then.
+  // folded. Once the client has answered the PM settles from here (2026-12-02): each row unfolds like an « À arbitrer » one,
+  // with the same answers but « À confirmer avec le client », and « Remettre dans ma liste ». One sent here a moment ago
+  // is under « Tranché à l'instant » (with « Revenir ») until then.
   function attendClientConflits(c, tranchesIci) {
-    var ici = {};
+    var ici = {}, pref = (etat.projet || "") + "|";
     (tranchesIci || []).forEach(function (k) { ici[idConflit(etat.cf.local[k].x)] = true; });
+    Object.keys(etat.cf.local).forEach(function (k) { if (k.indexOf(pref) === 0 && etat.cf.local[k].revenu) ici[k.slice(pref.length)] = true; });
     var a = ((c && c.attend_client) || []).filter(function (x) { return !ici[idConflit(x)]; });
     if (!a.length) return "";
-    return repliable("client", "En attente du client", a.length, '<ul class="conflits cf-journal">' + a.map(function (x) {
-      return "<li><strong>" + esc(x.sujet) + "</strong>" + (x.epic ? '<div class="valeur">' + (x.epic === "transverse" ? "Transverse" : "Epic « " + esc(x.epic) + " »") + "</div>" : "") + "</li>";
-    }).join("") + "</ul>");
+    var pas = a.filter(function (x) { return !x.questionnaire || x.questionnaire === "pas encore posé"; }).length;
+    // What the skill really does (relevé, tri privé, inscription du tri): no client page, no return of answers yet.
+    var guide = '<p class="pour-info">Ces conflits attendent une réponse du client, pas la tienne : ils ne bloquent ni une fiche ni un envoi dans Jira. ' +
+      "Pour les lui poser, « Préparer les questions au client » ouvre une session qui relève ces cas et les questions ouvertes, puis te donne une page de tri privée " +
+      "(rien n'est envoyé au client) ; quand tu as trié, dis « j'ai fini » dans cette session : elle inscrit ton tri au Studio. " +
+      "Si le client répond de vive voix, tranche le cas ici.</p>";
+    return repliable("client", "En attente du client", a.length, guide + boutonQuestionsClient(c) + '<ul class="conflits cf-liste">' + a.map(casConflit).join("") + "</ul>",
+      pas ? pas + (pas > 1 ? " pas encore posés" : " pas encore posé") : "");
+  }
+  // « Préparer les questions au client » (PM, 2026-12-02): the questionnaire is prepared by /cockpit:questions-client, typed
+  // in a session. Same path as the other buttons of the tab: the Studio's session opens, the command is copied; without a
+  // session to open, the command is shown. Nothing is written from the page.
+  function boutonQuestionsClient(c) {
+    var sid = c.session && c.session.sessionId ? c.session.sessionId : c.session_studio;
+    if (!sid || !etat.mcp) return '<p class="cf-passes">Pour préparer les questions au client, dans une session du Studio : <code>/cockpit:questions-client</code>.</p>';
+    return '<p class="cf-passes"><button type="button" class="aller" data-sid="' + esc(sid) + '" data-copier="/cockpit:questions-client" data-apres="Ensuite : Claude relève les questions pour le client, tu les tries sur une page privée ; rien n\'est envoyé." title="Ouvre la session la plus récente du Studio, texte copié : colle-le, le relevé des questions au client se prépare, rien n\'est envoyé">Préparer les questions au client ↗</button></p>';
   }
   // What the PM's decisions file marks « pas tranchée » is open, not settled (PM, 2026-11-20): its own list, above the journal.
   function enAttenteConflits(c) {
@@ -1496,27 +1521,32 @@ tr.retiree .titre { text-decoration:line-through }
   }
   // One open case: a short line (title, « ancienne → nouvelle », the recommended answer), the three answers, and when
   // unfolded the values with their source and date, the context, why, the PM's comments and a field to ask.
+  // A case waiting for the client (`x.attend`, PM, 2026-12-02) is the same row, folded, with the answers except « À confirmer
+  // avec le client » (it already waits) and « Remettre dans ma liste » in their place (« revenir » removes « Attend : client »).
   function casConflit(x) {
-    var id = idConflit(x), k = cleConflit(id), loc = etat.cf.local[k] || {}, reco = recoConflit(x), ev = evidentConflit(x);
-    var ouvert = k in etat.cf.deplies ? etat.cf.deplies[k] : !ev, envoi = !!loc.envoi, reprise = loc.reprise || x.reprise;
+    var id = idConflit(x), k = cleConflit(id), loc = etat.cf.local[k] || {}, reco = recoConflit(x), cl = !!x.attend, ev = !cl && evidentConflit(x);
+    var ouvert = k in etat.cf.deplies ? etat.cf.deplies[k] : !cl && !ev, envoi = !!loc.envoi, reprise = loc.reprise || x.reprise;
     var resume = [texteConflit(x.ancienne), texteConflit(x.nouvelle)].filter(Boolean).join(" → ");
-    var badges = (x.nouveau ? ' <span class="cf-badge neuf">nouveau</span>' : "") +
+    var badges = (cl && x.questionnaire ? ' <span class="cf-badge" title="Où en est ce cas dans le questionnaire au client">' + esc(x.questionnaire) + "</span>" : "") + (x.nouveau ? ' <span class="cf-badge neuf">nouveau</span>' : "") +
       // A group of duplicates is one row (its main case): one answer settles the whole group.
       (x.groupe > 0 ? ' <span class="cf-badge" title="Le même sujet relevé plusieurs fois : ta réponse vaut pour tous">Relevé ' + (x.groupe + 1) + " fois</span>" : "") +
       (x.reformule_le ? ' <span class="cf-badge neuf">Reformulé le ' + esc(jjmm(x.reformule_le)) + "</span>" : "") +
       (reprise === "en cours" ? ' <span class="cf-badge">En cours de reprise…</span>' : reprise === "en attente" ? ' <span class="cf-badge">En attente de reprise (point du matin)</span>' : "");
-    var boutons = '<div class="cf-choix" role="group" aria-label="Ta réponse">' + CHOIX_CONFLIT.map(function (ch) {
+    var choix = cl ? CHOIX_CONFLIT.filter(function (ch) { return ch !== "à confirmer avec le client"; }) : CHOIX_CONFLIT;
+    if (cl && reco === "à confirmer avec le client") reco = "";
+    var boutons = '<div class="cf-choix" role="group" aria-label="Ta réponse">' + choix.map(function (ch) {
       var o = optionConflit(x, ch), lib = o.libelle || CHOIX_BOUTON[ch];
       return '<button type="button"' + (ch === reco ? ' class="reco" aria-label="' + esc(lib) + ' (recommandé)"' : "") + ' title="' + esc((ch === reco ? "Recommandé. " : "") + (o.description || "")) + '"' +
         ' data-conflit-choix="' + esc(ch) + '" data-cas="' + esc(id) + '"' + (envoi ? " disabled" : "") + ">" + esc(lib) + "</button>";
-    }).join("") + "</div>";
+    }).join("") + (cl ? '<button type="button" data-conflit-reprendre="' + esc(id) + '" data-cas="' + esc(id) + '"' + (envoi ? " disabled" : "") +
+      ' title="Le client n\'a pas encore répondu, ou tu veux voir ce cas avec les tiens : il revient dans « À arbitrer »">Remettre dans ma liste</button>' : "") + "</div>";
     var h = '<li class="cf-cas' + (ev ? " evident" : "") + '">' +
       '<div class="cf-ligne"><button type="button" class="cf-titre" data-conflit-deplier="' + esc(id) + '" aria-expanded="' + ouvert + '">' +
       '<span class="cf-sujet"><span class="cf-chevron" aria-hidden="true">' + (ouvert ? "▾" : "▸") + "</span>" + esc(x.sujet) + badges + "</span>" +
       (x.epic ? '<span class="cf-epic">' + (x.epic === "transverse" ? "Transverse" : "Epic « " + esc(x.epic) + " »") + "</span>" : "") +
       (resume ? '<span class="cf-resume">' + esc(resume) + "</span>" : "") + "</button>" +
       // An évident is one line: its three answers beside the title, the recommended one in colour (PM, 2026-11-27: many arrive).
-      (ev ? boutons + "</div>" : '<span class="cf-badge reco">Recommandé : ' + esc(CHOIX_BOUTON[reco]) + "</span></div>" + boutons);
+      (ev ? boutons + "</div>" : (reco ? '<span class="cf-badge reco">Recommandé : ' + esc(CHOIX_BOUTON[reco]) + "</span>" : "") + "</div>" + boutons);
     if (loc.erreur) h += '<p class="cf-erreur" role="alert">' + esc(loc.erreur) + "</p>";
     if (loc.aLaMain) h += aLaMainConflit(loc.aLaMain);
     if (ouvert) {
@@ -1526,13 +1556,13 @@ tr.retiree .titre { text-decoration:line-through }
       h += '<div class="cf-detail">' + valeurConflit("Ancienne", x.ancienne) + valeurConflit("Nouvelle", x.nouvelle) +
         '<div class="valeur">Déjà communiqué au client : <strong>' + (x.communique ? "oui" : "non") + "</strong></div>" +
         (x.contexte ? '<div class="valeur">' + esc(x.contexte) + "</div>" : "") +
-        (x.pourquoi ? '<div class="valeur">Pourquoi « ' + esc(CHOIX_BOUTON[reco]) + " » : " + esc(x.pourquoi) + "</div>" : "") +
-        (!ev && raisons.length ? '<div class="valeur">Pourquoi c\'est à toi de trancher :<ul>' + raisons.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div>" : "") +
+        (x.pourquoi && reco ? '<div class="valeur">Pourquoi « ' + esc(CHOIX_BOUTON[reco]) + " » : " + esc(x.pourquoi) + "</div>" : "") +
+        (!ev && !cl && raisons.length ? '<div class="valeur">Pourquoi c\'est à toi de trancher :<ul>' + raisons.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div>" : "") +
         (options.length ? '<div class="valeur">Ce que change chaque réponse :<ul>' + options.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div>" : "") +
         (x.posee ? '<div class="valeur">Aussi posé dans une session : ta réponse ici suffit.</div>' : "") +
         (coms.length ? '<ul class="cf-coms">' + coms.map(function (m) { return "<li>" + (m.date ? '<span class="quand">' + esc(jjmm(m.date)) + "</span> " : "") + esc(m.texte || m) + "</li>"; }).join("") + "</ul>" : "") +
-        '<div class="cf-note"><textarea rows="1" maxlength="1000" data-conflit-note="' + esc(id) + '" aria-label="Une question, une précision ?" placeholder="Une question, une précision ?"' + (loc.envoiNote ? " disabled" : "") + ">" + esc(etat.cf.notes[k] || "") + "</textarea>" +
-        '<button type="button" data-conflit-envoyer="' + esc(id) + '" data-cas="' + esc(id) + '"' + (loc.envoiNote ? " disabled" : "") + ">" + (loc.envoiNote ? "Envoi…" : "Envoyer") + "</button></div>" +
+        (cl ? "" : '<div class="cf-note"><textarea rows="1" maxlength="1000" data-conflit-note="' + esc(id) + '" aria-label="Une question, une précision ?" placeholder="Une question, une précision ?"' + (loc.envoiNote ? " disabled" : "") + ">" + esc(etat.cf.notes[k] || "") + "</textarea>" +
+        '<button type="button" data-conflit-envoyer="' + esc(id) + '" data-cas="' + esc(id) + '"' + (loc.envoiNote ? " disabled" : "") + ">" + (loc.envoiNote ? "Envoi…" : "Envoyer") + "</button></div>") +
         (loc.erreurNote ? '<p class="cf-erreur" role="alert">' + esc(loc.erreurNote) + "</p>" : "") + "</div>";
     }
     return h + "</li>";
@@ -1604,12 +1634,14 @@ tr.retiree .titre { text-decoration:line-through }
     // copy, say so rather than an empty tab (2026-11-18, the first relevé showed 0 case for 19 in the register).
     if (c.lu !== false && c.en_retard) h += '<p class="pour-info">La session des conflits a travaillé depuis la copie du registre lue à ' + esc(c.copie_le || "") +
       " : ce qu'elle vient d'inscrire apparaît ici d'ici quelques minutes.</p>";
-    if (c.tickets_a_corriger > 0) h += '<p class="cf-tickets"><strong>Tickets à corriger (' + c.tickets_a_corriger + ")</strong> · Claude cherche les tickets touchés et prépare les corrections ; rien ne part sans ton go. " + boutonTicketsConflits(c) + "</p>";
+    if (c.tickets_a_corriger > 0) h += '<p class="cf-tickets"><strong>Tickets à corriger (' + c.tickets_a_corriger + ")</strong> · Des conflits tranchés « remplacer » peuvent laisser des tickets qui décrivent encore l'ancienne valeur. " +
+      "Le bouton ouvre une session : Claude cherche ces tickets (le coût t'est annoncé, tu donnes ton go), prépare les corrections en brouillon, la description seulement, et tu les relis ; " +
+      "rien ne part sans ton go, et seulement en heures ouvrées. " + boutonTicketsConflits(c) + "</p>";
     if (c.lu === false) h += '<p class="empty">Le registre des conflits n\'a pas pu être lu : il s\'affiche après le prochain calcul de Mon Studio hors de l\'app.</p>';
     else if (!n && c.en_retard) h += "";
     else if (!n && !enCours.length && !tranchesIci.length && c.verification === "jamais") h += '<p class="empty">' + esc(c.texte_premiere || "Le premier relevé des conflits n'est pas encore fait.") + "</p>";
-    else if (!n && !enCours.length && !actives.length && !tranchesIci.length && c.dernier_passage && !(c.journal || []).length && !(c.en_attente || []).length) h += '<p class="empty">Passage complet du ' + esc(jjmm(c.dernier_passage)) + " : aucun conflit.</p>";
-    else if (!n && !enCours.length && !actives.length && !tranchesIci.length && !(c.journal || []).length && !(c.en_attente || []).length) h += '<p class="empty">Aucun conflit ouvert dans ce Studio.</p>';
+    else if (!n && !enCours.length && !actives.length && !tranchesIci.length && c.dernier_passage && !(c.journal || []).length && !(c.en_attente || []).length && !clientConflits(c)) h += '<p class="empty">Passage complet du ' + esc(jjmm(c.dernier_passage)) + " : aucun conflit.</p>";
+    else if (!n && !enCours.length && !actives.length && !tranchesIci.length && !(c.journal || []).length && !(c.en_attente || []).length && !clientConflits(c)) h += '<p class="empty">Aucun conflit ouvert dans ce Studio.</p>';
     else {
       var evidents = cas.filter(evidentConflit), arbitrages = cas.filter(function (x) { return !evidentConflit(x); });
       var libres = evidents.filter(function (x) { var l = etat.cf.local[cleConflit(idConflit(x))]; return !(l && l.envoi); });
@@ -1664,7 +1696,8 @@ tr.retiree .titre { text-decoration:line-through }
   }
   function casParId(id) {
     var v = etat.vue && etat.vue.conflits, l = etat.cf.local[cleConflit(id)];
-    return ouvrirConflits(v).filter(function (x) { return idConflit(x) === id; })[0] || (l && l.x) || null;
+    var cl = ((v && v.attend_client) || []).filter(function (x) { return idConflit(x) === id; })[0];
+    return ouvrirConflits(v).filter(function (x) { return idConflit(x) === id; })[0] || cl || (l && l.x) || null;
   }
   function apresTrancher() { if (etat.donnees) rendre(); }
   async function trancherConflit(id, choix) {
@@ -1724,6 +1757,23 @@ tr.retiree .titre { text-decoration:line-through }
     }
     apresTrancher();
   }
+  // A case waiting for the client, put back in the PM's list (« revenir » removes « Attend : client »; the same call as
+  // « Revenir » on a case just sent to the client). It shows in « À arbitrer » at once, until the register lists it.
+  async function reprendreConflit(id) {
+    var k = cleConflit(id), x = casParId(id), loc = etat.cf.local[k] || {};
+    if (!etat.mcp || !x || loc.envoi) return;
+    etat.cf.local[k] = { envoi: true, x: x, tranche: true, choix: "à confirmer avec le client", t: Date.now() };
+    apresTrancher();
+    try {
+      var p = await appelTrancher({ cas: id, action: "revenir" });
+      etat.cf.local[k] = { revenu: true, x: Object.assign({}, x, { attend: null }), aLaMain: (p.a_la_main || []).length ? p.a_la_main : null };
+      lireProjet(true);
+    } catch (err) {
+      etat.cf.local[k] = { erreur: erreurTrancher(err, err && err.payload) };
+      etat.cf.deplies[k] = true;
+    }
+    apresTrancher();
+  }
   async function commenterConflit(id, bouton) {
     var k = cleConflit(id), loc = etat.cf.local[k] || {}, x = casParId(id);
     var champ = bouton && bouton.closest && bouton.closest(".cf-note"), ta = champ && champ.querySelector && champ.querySelector("textarea");
@@ -1753,6 +1803,7 @@ tr.retiree .titre { text-decoration:line-through }
     var b = f("data-conflit-choix"), a = "choix";
     if (!b) { b = f("data-conflit-valider"); a = "valider"; }
     if (!b) { b = f("data-conflit-revenir"); a = "revenir"; }
+    if (!b) { b = f("data-conflit-reprendre"); a = "reprendre"; }
     if (!b) { b = f("data-conflit-envoyer"); a = "envoyer"; }
     if (!b) { b = f("data-conflit-deplier"); a = "deplier"; }
     if (!b) { b = f("data-conflit-replier"); a = "replier"; }
@@ -1763,10 +1814,11 @@ tr.retiree .titre { text-decoration:line-through }
     if (a === "choix") trancherConflit(id, b.getAttribute("data-conflit-choix"));
     else if (a === "valider") validerEvidents();
     else if (a === "revenir") revenirConflit(id);
+    else if (a === "reprendre") reprendreConflit(id);
     else if (a === "envoyer") commenterConflit(id, b);
     else if (a === "deplier") {
       var k = cleConflit(b.getAttribute("data-conflit-deplier")), x = casParId(b.getAttribute("data-conflit-deplier"));
-      etat.cf.deplies[k] = !(k in etat.cf.deplies ? etat.cf.deplies[k] : !(x && evidentConflit(x)));
+      etat.cf.deplies[k] = !(k in etat.cf.deplies ? etat.cf.deplies[k] : !(x && (x.attend || evidentConflit(x))));
       apresTrancher();
     } else { var nom = b.getAttribute("data-conflit-replier"); etat.cf.replis[nom] = !etat.cf.replis[nom]; apresTrancher(); }
     return true;
@@ -2612,6 +2664,16 @@ tr.retiree .titre { text-decoration:line-through }
       return etat.mcp.callTool(SERVEUR, "ouvrir", { id: sid }, { cache: false });  // connecteur d'avant la copie
     }
   }
+  // After a click on a button that opens a session and copies a command (PM, 2026-12-02: he landed in an old session and
+  // did not know what to do): a visible notice for a few seconds, the button's own line (`data-apres`) under it.
+  function noticeCopie(apres) {
+    var z = $("notice-copie");
+    if (!z) return;
+    z.innerHTML = "<p>Commande copiée : dans la session qui vient de s'ouvrir, colle-la (⌘V) et envoie-la.</p>" + (apres ? "<p>" + esc(apres) + "</p>" : "");
+    z.hidden = false;
+    clearTimeout(etat.noticeCopie);
+    etat.noticeCopie = setTimeout(function () { z.hidden = true; }, 12000);
+  }
   async function ouvrir(sid, el, copie, terminal) {
     if (!etat.mcp || !sid) return;
     copier(copie);
@@ -2622,6 +2684,7 @@ tr.retiree .titre { text-decoration:line-through }
     try {
       await appelOuvrir(sid, copie);
       alerte("");
+      if (copie) noticeCopie(el.getAttribute && el.getAttribute("data-apres"));
     } catch (err) {
       var c = err && err.code;
       if (bouton) { bouton.textContent = "Ne s'ouvre pas"; setTimeout(function () { bouton.innerHTML = avant; }, 2500); }

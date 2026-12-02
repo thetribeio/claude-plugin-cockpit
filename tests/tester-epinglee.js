@@ -134,6 +134,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
     attendre: g('attendre').innerHTML || '', attendreHidden: !!g('bloc-attendre').hidden, attendreReplie: (g('attendre').style || {}).display === 'none',
     bloc: g('autorisations').innerHTML || '', blocAvant: avant, decisions: g('decisions').innerHTML || '',
     decisionsHidden: g('decisions').hidden !== false, noteAttentes: g('note-attentes').hidden === false ? g('note-attentes').textContent : '', tableau: g('boite').innerHTML || '', tableauAvant, alerte: g('alerte-texte').textContent || '',
+    noticeCopie: g('notice-copie').innerHTML || '', noticeCopieHidden: g('notice-copie').hidden !== false,
     appels, veilles: Object.keys(veilles), premier, minuteurs,
     studios: g('studios').innerHTML || '', projetCache: g('bloc-projet').hidden !== false, projetNom: g('projet-nom').textContent || '',
     projetQuestions: g('projet-questions').innerHTML || '', projetSujets: g('projet-sujets').innerHTML || '',

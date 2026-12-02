@@ -32,8 +32,17 @@ the page's generator):
 
 `sortie` is one of « client » (sent in that questionnaire), « seance » (kept for a session: affinage, 3 amigos, copil or
 autre with `seance_libelle`), « pm » (the PM settles it: `reponse` for a question, `choix` remplacer or garder for a
-conflict) and « ecartee » (set aside by the PM). A candidate sorted once, with any of the four, is not proposed again,
-nor any id of its group (`doublons`). To put one back, remove its line from the file.
+conflict), « confirmee » (the Studio already settles it and the PM confirms: the question is closed with the decision's
+reference as its answer; a conflict is settled by the `choix` the PM gave, left open and reported when none is given)
+and « sans_objet » (no longer relevant: the question is closed « sans objet », a conflict is settled « simple
+discussion »). Nothing is deleted from the Studio, only marked. A candidate sorted once, with any of these, is not
+proposed again, nor any id of its group (`doublons`). To put one back, remove its line from the file.
+
+PM decision (Q4, 2026-12-02): the former single output « ecartee » (« Écartée ») wrote nothing in the Studio, so a
+question the Studio already settled stayed among the open ones, and an unsettled one vanished from the next sorts
+without trace; its label was unclear. It is replaced by « confirmee » and « sans_objet ». « ecartee » stays valid in the
+files already written (no rewrite) and in a stored sort: `inscrire` reads it as « confirmee » when the candidate has a
+déjà-tranchée reference, else as « sans_objet », and lists each such row in its output.
 """
 import argparse
 import concurrent.futures
@@ -61,12 +70,17 @@ registre = conflits.registre
 norm, une_ligne = conflits.norm, conflits.une_ligne
 
 DOSSIER = pathlib.Path('projet') / '.questions-client'
-SORTIES = ('client', 'seance', 'pm', 'ecartee')     # sent, kept for a session, settled by the PM, set aside
+# sent, kept for a session, settled by the PM, settled by the Studio's own decision (confirmed), no longer relevant;
+# « ecartee » is the former output (until 2026-12-02): still valid in the files already written, read again on input.
+SORTIES = ('client', 'seance', 'pm', 'confirmee', 'sans_objet', 'ecartee')
+SORTIES_ACTUELLES = SORTIES[:-1]
 SEANCES = ('affinage', '3 amigos', 'copil', 'autre')
 LIBELLE_SEANCE = {'affinage': 'affinage', '3 amigos': '3 amigos', 'copil': 'COPIL'}
 CHOIX = {'remplacer': 'remplacer', 'garder': 'simple discussion'}     # a conflict settled by the PM
 TRI = 'tri des questions client'
-TRI_MAJ = re.compile(r'\(' + TRI + r', [^)]*\) : (tranchée\.|gardée pour)')
+# The PM's own update bullets of the sort: settled (« tranchée. », « tranchée par PRJ-12 : … »), closed « sans objet »,
+# or only kept (« gardée pour … », still open).
+TRI_MAJ = re.compile(r'\(' + TRI + r', [^)]*\) : (tranchée\b|sans objet\b|gardée pour)')
 CLIENT_RECO = 'à confirmer avec le client'
 
 # The field that says who settles an open question, by the names seen on real Studios (normalized: no accent, lower
@@ -703,6 +717,15 @@ def valider(cid, r, c):
     if sortie not in SORTIES:
         return None, f"sortie « {r.get('sortie') or ''} » inconnue"
     e = {'id': cid, 'sortie': sortie}
+    if sortie == 'ecartee':                    # the former output, read as one of the two that replace it
+        sortie = e['sortie'] = 'confirmee' if reference_deja(c) else 'sans_objet'
+        e['lue_comme'] = sortie
+    if sortie == 'confirmee':
+        if not reference_deja(c):
+            return None, "pas de décision citée par le Studio : choisis « Sans objet » ou une autre sortie"
+        e['ref'] = reference_deja(c)
+        if c['type'] == 'conflit' and norm(r.get('choix')).strip() in CHOIX:
+            e['choix'] = norm(r.get('choix')).strip()
     if sortie == 'seance':
         seance = norm(r.get('seance')).strip()
         if seance not in SEANCES:
@@ -720,9 +743,37 @@ def valider(cid, r, c):
             if not texte_libre(r.get('reponse')):
                 return None, "tu tranches, mais sans écrire la réponse"
             e['reponse'] = texte_libre(r.get('reponse'))
+    if sortie == 'sans_objet' and c['type'] == 'conflit':
+        e['choix'] = 'garder'                  # « simple discussion »: nothing changes in the documents, the register keeps the trace
     e.update({'type': c.get('type') or 'question', 'titre': c.get('titre') or '',
               'doublons': [d['id'] for d in c.get('doublons') or [] if isinstance(d, dict) and d.get('id')]})
     return e, None
+
+
+def reference_deja(c):
+    """The reference (decision, rule…) that settles candidate `c` according to the Studio, '' when there is none."""
+    d = c.get('deja_tranchee') or {}
+    return str(d.get('ref') or '').strip() if d.get('tranchee') else ''
+
+
+def reference_lisible(ref):
+    """« PRJ-12 » as is, a date reference (a decision without a code) as « la décision du 20/11/2026 »."""
+    return f"la décision du {registre.jjmmaaaa(ref)}" if DATE_ISO.fullmatch(ref or '') else ref
+
+
+def motif_court(c):
+    """What the Studio's settling entry decided, in one short sentence: without the « citée par … : » lead the sweep adds,
+    without the reference repeated (« PRJ-12 a décidé que … »), cut at the first sentence."""
+    d = c.get('deja_tranchee') or {}
+    motif = str(d.get('motif') or '')
+    motif = re.sub(r'^citée par \S+(?: \([^)]*\))? : ', '', motif).strip()
+    if d.get('ref'):
+        motif = re.sub(r'^' + re.escape(str(d['ref'])) + r'(?: \([^)]*\))? (?:a (?:décidé|retenu|fixé)|décide|dit|retient|fixe|prévoit) (?:que |qu\')\s*',
+                       '', motif)
+    premiere = re.split(r'(?<=\.) ', motif, maxsplit=1)[0]
+    if len(premiere) >= 25:
+        motif = premiere
+    return une_ligne(motif, 180).rstrip(' .;')
 
 
 def libelle_seance(e):
@@ -730,7 +781,8 @@ def libelle_seance(e):
 
 
 def puce_maj(e, c, pm, jour, questionnaire_date):
-    """The line to add at the end of an open question's entry, or None (set aside: nothing is written)."""
+    """The line to add at the end of an open question's entry. The wording of « tranchée » and « sans objet » is what
+    the Studio's own reading of a closed question recognises (`TRI_MAJ`, `TRANCHE_MAJ`)."""
     nom = ' '.join(re.sub(r'[()]', ' ', pm).split())
     tete = f"- ➡️ **MAJ {jour}** ({TRI}, {nom}) : "
     if e['sortie'] == 'pm':
@@ -739,6 +791,11 @@ def puce_maj(e, c, pm, jour, questionnaire_date):
         return tete + f"gardée pour le questionnaire client du {registre.jjmmaaaa(questionnaire_date)}."
     if e['sortie'] == 'seance':
         return tete + f"gardée pour la séance {libelle_seance(e)}."
+    if e['sortie'] == 'confirmee':
+        motif = motif_court(c)
+        return tete + f"tranchée par {reference_lisible(e['ref'])}" + (f" : {motif}{'' if motif.endswith('…') else '.'}" if motif else '.')
+    if e['sortie'] == 'sans_objet':
+        return tete + f"sans objet, clôturée au tri du {registre.jjmmaaaa(jour)}."
     return None
 
 
@@ -810,12 +867,16 @@ def inscrire(studio, lignes, pm, questionnaire=None, essai=False, jour=None):
         c = candidates[e['id']]
         if e['sortie'] == 'client':
             pour_attend += [i for i in [e['id']] + e['doublons'] if CAS.match(i)]
-        if e['type'] == 'question' and e['sortie'] != 'ecartee':
+        if e['type'] == 'question':
             puce = puce_maj(e, c, pm, jour, date)
             if puce and not c.get('fichier'):
                 r['erreurs'].append(f"{e['id']} : on ne sait pas dans quel fichier est la question, rien d'écrit")
             elif puce:
                 puces.setdefault(c.get('fichier') or '', {})[e['id']] = (puce, c)
+    for e in r['retenues']:
+        if e['sortie'] == 'confirmee' and e['type'] == 'conflit' and not e.get('choix'):
+            r['erreurs'].append(f"{e['id']} : confirmé par {reference_lisible(e['ref'])}, mais la valeur que cette décision retient "
+                                "n'est pas donnée : le conflit reste ouvert, à trancher par toi (onglet Conflits de Mon Studio)")
     if essai:
         for e in r['retenues']:
             r['ecrit'].append(decrire(e, candidates[e['id']]))
@@ -839,7 +900,7 @@ def inscrire(studio, lignes, pm, questionnaire=None, essai=False, jour=None):
                               else f"registre des conflits : {', '.join(a_marquer)} attendent le client")
         except (OSError, ValueError, KeyError, registre.Illisible, registre.Change) as exc:
             r['erreurs'].append(f"« Attend : client » pas écrit ({exc})")
-    for e in [e for e in r['retenues'] if e['type'] == 'conflit' and e['sortie'] == 'pm']:
+    for e in [e for e in r['retenues'] if e['type'] == 'conflit' and e['sortie'] in ('pm', 'confirmee', 'sans_objet') and e.get('choix')]:
         cas = next((x for x in registre.ouverts(studio)['ouverts'] if x['id'] == e['id']), None)
         if not cas:
             r['erreurs'].append(f"{e['id']} : le conflit n'est plus ouvert, rien d'écrit")
@@ -852,7 +913,7 @@ def inscrire(studio, lignes, pm, questionnaire=None, essai=False, jour=None):
             r['erreurs'].append(f"{e['id']} : pas tranché ({exc})")
             continue
         touche = touche or bool(t['ecrites'])
-        r['ecrit'].append(f"conflit {e['id']} tranché ({'la nouvelle valeur vaut' if e['choix'] == 'remplacer' else 'l’ancienne reste'})")
+        r['ecrit'].append(f"conflit {e['id']} {phrase_conflit(e)}")
         r['erreurs'] += [f"{e['id']} : {x}" for x in t['erreurs']]
         r['erreurs'] += t['details']
     # 2. the open questions' files
@@ -880,26 +941,47 @@ def inscrire(studio, lignes, pm, questionnaire=None, essai=False, jour=None):
     return r
 
 
+def phrase_conflit(e, conditionnel=False):
+    """What happened (or would happen) to a conflict the sort settles, in a few words."""
+    vaut = 'la nouvelle valeur vaut' if e['choix'] == 'remplacer' else 'l’ancienne reste'
+    verbe = 'serait ' if conditionnel else ''
+    if e['sortie'] == 'sans_objet':
+        return f"{verbe}réglé sans objet (« simple discussion » : rien ne change dans les documents, le registre garde la trace)"
+    if e['sortie'] == 'confirmee':
+        return f"{verbe}tranché d'après {reference_lisible(e['ref'])} ({vaut})"
+    return f"{verbe}tranché ({vaut})" if conditionnel else f"tranché ({vaut})"
+
+
 def decrire(e, c):
     s = e['sortie']
     if s == 'client':
         return f"{e['id']} partirait dans le questionnaire du client"
     if s == 'seance':
         return f"{e['id']} serait gardée pour la séance {libelle_seance(e)}"
-    if s == 'ecartee':
-        return f"{e['id']} serait écartée (rien écrit dans le Studio)"
+    if e['type'] == 'conflit' and e.get('choix'):
+        return f"conflit {e['id']} {phrase_conflit(e, True)}"
     if e['type'] == 'conflit':
-        return f"{e['id']} serait tranché : {'la nouvelle valeur vaut' if e['choix'] == 'remplacer' else 'l’ancienne reste'}"
+        return f"conflit {e['id']} resterait ouvert (confirmé par {reference_lisible(e['ref'])}, valeur retenue pas donnée)"
+    if s == 'confirmee':
+        return f"{e['id']} serait fermée dans le Studio, avec {reference_lisible(e['ref'])} comme réponse"
+    if s == 'sans_objet':
+        return f"{e['id']} serait fermée dans le Studio comme sans objet"
     return f"{e['id']} serait tranchée par toi"
 
 
 def texte_inscription(r):
-    n = {s: [e for e in r['retenues'] if e['sortie'] == s] for s in SORTIES}
+    n = {s: [e for e in r['retenues'] if e['sortie'] == s] for s in SORTIES_ACTUELLES}
     tete = "Essai, rien n'est écrit. " if r['essai'] else ''
     lignes = [tete + f"Tri du questionnaire du {registre.jjmmaaaa(r['date'])} : {pluriel(len(r['retenues']), 'question triée', 'questions triées')} "
               f"({len(n['client'])} pour le client, {len(n['seance'])} pour une séance, {len(n['pm'])} que tu tranches, "
-              f"{len(n['ecartee'])} écartées), {r['non_triees']} pas encore triées (laissées telles quelles)."]
+              f"{len(n['confirmee'])} décisions confirmées, {len(n['sans_objet'])} sans objet), "
+              f"{r['non_triees']} pas encore triées (laissées telles quelles)."]
     lignes += [('Serait fait : ' if r['essai'] else 'Écrit : ') + x for x in r['ecrit']]
+    for e in r['retenues']:
+        if e.get('lue_comme'):
+            lignes.append(f"Ancienne sortie « Écartée » lue comme « "
+                          f"{'Confirmer la décision tranchée' if e['lue_comme'] == 'confirmee' else 'Sans objet'} » : "
+                          f"{e['id']} · {une_ligne(e.get('titre') or e['id'], 80)}. Vérifie qu'elle te convient.")
     for seance, titres in par_seance(r['retenues']).items():
         lignes.append(f"Séance {seance} : {pluriel(len(titres), 'question', 'questions')}")
         lignes += [f"- {t}" for t in titres]
@@ -966,7 +1048,7 @@ def texte(r, studio):
     tranchees = sum(1 for c in r['candidates'] if (c.get('deja_tranchee') or {}).get('tranchee'))
     if tranchees:
         lignes.append(f"{pluriel(tranchees, 'semble déjà tranchée', 'semblent déjà tranchées')} par le Studio : "
-                      "elles restent dans la liste avec leur motif, c'est ton tri qui les écarte.")
+                      "elles restent dans la liste avec leur motif ; au tri, tu les confirmes (la question est fermée dans le Studio) ou tu les gardes.")
     m = r.get('modele')
     if m:
         if m['methode'] == 'modèle':

@@ -3228,6 +3228,87 @@ def compte(studio):
                                     groupes=registre.groupes(studio))
 
 
+def questionnaire_des_cas(studio):
+    """{case id (and the ids of its group): « dans le questionnaire du JJ/MM » | « gardé pour une séance (<séance>) »}
+    from projet/.questions-client/*.json (written by /cockpit:questions-client; read-only here, no import of that skill:
+    it imports this file). An absent folder or an unreadable file says nothing."""
+    ou = {}
+    seances = {'affinage': 'affinage', '3 amigos': '3 amigos', 'copil': 'COPIL'}
+    for p in sorted((pathlib.Path(studio) / 'projet' / '.questions-client').glob('*.json')):
+        try:
+            x = json.loads(p.read_text(encoding='utf-8'))
+            questions = [q for q in x['questions'] if isinstance(q, dict) and isinstance(q.get('id'), str)]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        for q in questions:
+            if q.get('sortie') == 'client':
+                jour = iso_vers_jj(str(x.get('date') or x.get('questionnaire') or p.stem))
+                texte = f"dans le questionnaire du {jour[:5]}" if jour else 'dans un questionnaire'
+            elif q.get('sortie') == 'seance':
+                texte = "gardé pour une séance (" + (q.get('seance_libelle') or seances.get(q.get('seance'))
+                                                      or q.get('seance') or 'à fixer') + ')'
+            else:
+                continue
+            for i in [q['id']] + [d for d in (q.get('doublons') or []) if isinstance(d, str)]:
+                ou.setdefault(i, texte)
+    return ou
+
+
+def texte_ouverts(studio, epic=None):
+    """What the PM (or a session) reads for `ouverts`: two groups, « À trancher par toi (n) » (the same set as the `pm`
+    of `compte`: a group of duplicates counts once, mechanical cases left out) and « En attente du client (n) » (open
+    cases with `Attend : client`: they never block an epic sheet nor a push). `epic` (« EP-nnn »): only the cases whose
+    `Epic` line carries that number; transverse and unattached cases are counted apart, not listed. ValueError on an
+    epic that is not « EP-nnn »."""
+    if epic is not None:
+        m = registre.ID_EPIC.match(str(epic).strip().upper())
+        if not m:
+            raise ValueError(f"« {epic} » n'est pas une epic : écris EP-nnn.")
+        epic = m.group(1)
+    r = registre.ouverts(studio)
+    t = registre.titres_du_studio(studio)
+    e = lambda x: pour_le_pm(x, t)
+    rep = registre.repartir(r['tous'], registre.lire_accord_mecaniques(studio), registre.groupes(studio))
+    pm, client = rep['pm'], rep['client']
+    apart = []
+    if epic:
+        for nom, liste in (('transverse', registre.TRANSVERSE), ('pas encore rattachés à une epic', None)):
+            n = [sum(1 for c in groupe if c['file']['epic'] == liste) for groupe in (pm, client)]
+            if any(n):
+                apart.append(f"{nom} : {n[0]} à trancher par toi, {n[1]} en attente du client")
+        pm = [c for c in pm if c['file']['epic'] == epic]
+        client = [c for c in client if c['file']['epic'] == epic]
+
+    def ligne(c):
+        return (f"« {e(c['sujet'])} » : avant, {e(c['ancienne']['texte'])} ({registre.chemin_lisible(c['ancienne']['source'])}, "
+                f"{c['ancienne']['date']}) ; maintenant, {e(c['nouvelle']['texte'])} "
+                f"({registre.chemin_lisible(c['nouvelle']['source'])}, {c['nouvelle']['date']}) · déjà dit au client : "
+                f"{'oui' if c['communique'] else 'non'}")
+    sortie = []
+    if not r['ouverts'] and not r['illisibles']:
+        sortie.append('Aucun conflit ouvert.')
+    quoi = f" de l'epic {epic}" if epic else ''
+    sortie.append(f"À trancher par toi ({len(pm)}){quoi}" + (' :' if pm else ' : aucun.'))
+    sortie += [ligne(c) for c in pm]
+    if client:
+        sortie.append(f"En attente du client ({len(client)}){quoi} : ne bloquent pas une fiche ni un push ; à noter en "
+                      "points d'attention « à confirmer par le client » :")
+    else:
+        sortie.append(f"En attente du client (0){quoi} : aucun.")
+    if client:
+        ou = questionnaire_des_cas(studio)
+        g = registre.groupes(studio)
+        pose = lambda c: ou.get(c['id']) or next((ou[i] for i in g.get(c['id'], []) if i in ou), None)
+        sortie += [f"{ligne(c)} · {pose(c) or 'pas encore posé'}" for c in client]
+        if any(not pose(c) for c in client):
+            sortie.append('Pour les poser au client : /cockpit:questions-client')
+    if apart:
+        sortie.append(f"Hors de {epic}, non listés ici : " + ' ; '.join(apart) + '.')
+    for c in r['illisibles']:
+        sortie.append(f"Un conflit du registre ne se lit pas, ligne {c['ligne']} : « {e(c['sujet'])} » ({'; '.join(c['erreurs'])})")
+    return '\n'.join(sortie)
+
+
 def texte_compte(studio):
     c = compte(studio)
     ligne = registre.phrase_compte(c)
@@ -4541,6 +4622,7 @@ def main(argv=None):
     x = sp.add_parser('repondre'); x.add_argument('plan'); x.add_argument('--pm', required=True); x.add_argument('--studio')
     x.add_argument('--reponses', required=True)
     x = sp.add_parser('ouverts'); x.add_argument('studio')
+    x.add_argument('--epic', help="ne montre que les cas de cette epic (EP-nnn)")
     x = sp.add_parser('compte'); x.add_argument('studio')
     x = sp.add_parser('appliquer-file', help="écrit dans les Studios les décisions de l'onglet Conflits restées en file")
     x.add_argument('studio', nargs='?')
@@ -4918,18 +5000,11 @@ def commande(a):
         return 0
     if a.cmd == 'ouverts':
         noter_vu(a.studio)
-        r = registre.ouverts(a.studio)
-        if not r['ouverts'] and not r['illisibles']:
-            print('Aucun conflit ouvert.')
-        t = registre.titres_du_studio(a.studio)
-        e = lambda x: pour_le_pm(x, t)
-        for c in r['ouverts']:
-            print(f"« {e(c['sujet'])} » : avant, {e(c['ancienne']['texte'])} ({registre.chemin_lisible(c['ancienne']['source'])}, "
-                  f"{c['ancienne']['date']}) ; maintenant, {e(c['nouvelle']['texte'])} "
-                  f"({registre.chemin_lisible(c['nouvelle']['source'])}, {c['nouvelle']['date']}) · déjà dit au client : "
-                  f"{'oui' if c['communique'] else 'non'}" + (' · attend le client' if c['file']['attend'] else ''))
-        for c in r['illisibles']:
-            print(f"Un conflit du registre ne se lit pas, ligne {c['ligne']} : « {e(c['sujet'])} » ({'; '.join(c['erreurs'])})")
+        try:
+            print(texte_ouverts(a.studio, a.epic))
+        except ValueError as exc:
+            print(str(exc))
+            return 2
         return 0
     if a.cmd in ('trancher', 'rouvrir'):
         tous = registre.lire_fichier(registre.chemin_du_studio(a.studio))['cas']

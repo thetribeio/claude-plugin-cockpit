@@ -1094,6 +1094,43 @@ def _epic_lisible(c, e):
     return e(titre) if titre else None
 
 
+_SEANCES_QC = {'affinage': 'affinage', '3 amigos': '3 amigos', 'copil': 'COPIL'}
+
+
+def _questions_client_du_studio(d):
+    """{case or question id: where it stands in the client questionnaires} from projet/.questions-client/*.json
+    (written by /cockpit:questions-client, read-only here; the shape is in questions_client.py): « dans le questionnaire
+    du JJ/MM » (sortie client) or « gardé pour une séance (<séance>) ». The other sorties, an absent folder or a file
+    that cannot be read say nothing (the tab then says « pas encore posé »)."""
+    etat = {}
+    try:
+        fichiers = sorted((pathlib.Path(d) / 'projet' / '.questions-client').glob('*.json'))
+    except OSError:
+        return etat
+    for f in fichiers:
+        try:
+            x = json.loads(f.read_text(encoding='utf-8'))
+            questions = x['questions']
+            date = str(x.get('date') or x.get('questionnaire') or f.stem)
+            m = re.match(r'(\d{4})-(\d{2})-(\d{2})', date)
+            jjmm = f'{m.group(3)}/{m.group(2)}' if m else date
+            for q in questions:
+                if not isinstance(q, dict) or not isinstance(q.get('id'), str):
+                    continue
+                if q.get('sortie') == 'client':
+                    texte = f'dans le questionnaire du {jjmm}'
+                elif q.get('sortie') == 'seance':
+                    nom = q.get('seance_libelle') or _SEANCES_QC.get(q.get('seance')) or q.get('seance') or ''
+                    texte = f'gardé pour une séance ({nom})' if nom else 'gardé pour une séance'
+                else:
+                    continue
+                for i in [q['id']] + [x_ for x_ in (q.get('doublons') or []) if isinstance(x_, str)]:
+                    etat.setdefault(i, texte)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return etat
+
+
 def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur=False, maintenant=None):
     """The conflicts tab: {'ouverts': [...], 'illisibles': n, 'session': {...} | None, 'titre_session', 'lu',
     'nouveaux' (open cases the PM has not been shown yet: the tab's dot), 'relance' and 'raison' (the reminder in
@@ -1175,14 +1212,20 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     v = lambda x: dict(x, texte=e(x['texte']), source=lisible(x['source']))
     # Each row says its subject (« Conflits à chaud », 2026-11-29): the epic's title, or « transverse »; a group of
     # duplicates is one row, its main case, with how many it carries (one answer settles them all).
-    sortie['ouverts'] = [dict({'id': c['id'], 'sujet': e(c['sujet']), 'ancienne': v(c['ancienne']), 'nouvelle': v(c['nouvelle']),
-                               'communique': c['communique'], 'detecte': c['detecte'], 'nouveau': c['n'] > vu,
-                               'niveau': (c.get('file') or {}).get('niveau', 'arbitrage'), 'epic': _epic_lisible(c, e),
-                               'groupe': len(groupes.get(c['id']) or [])}, **_a_trancher(reg, c, e))
-                          for c in ouverts]
-    # What waits for the client is not the PM's to settle: titles only, folded in the tab, never counted for him.
+    ligne = lambda c: dict({'id': c['id'], 'sujet': e(c['sujet']), 'ancienne': v(c['ancienne']), 'nouvelle': v(c['nouvelle']),
+                            'communique': c['communique'], 'detecte': c['detecte'], 'nouveau': c['n'] > vu,
+                            'niveau': (c.get('file') or {}).get('niveau', 'arbitrage'), 'epic': _epic_lisible(c, e),
+                            'groupe': len(groupes.get(c['id']) or [])}, **_a_trancher(reg, c, e))
+    sortie['ouverts'] = [ligne(c) for c in ouverts]
+    # What waits for the client is not the PM's to settle and never counted for him, folded in the tab; but once the
+    # client has answered the PM settles it from there (PM, 2026-12-02: he thought he had answered everything, 28 were
+    # waiting for the client): the same row as an open case (values, epic, options), plus `attend`.
     lies = reg.rattaches(groupes) if hasattr(reg, 'rattaches') else set()
-    sortie['attend_client'] = [{'id': c['id'], 'sujet': e(c['sujet']), 'epic': _epic_lisible(c, e)} for c in r['cas']
+    # `questionnaire`: where it stands in the client's questionnaire (PM, 2026-12-02), « pas encore posé » by default.
+    posees = _questions_client_du_studio(d)
+    sortie['attend_client'] = [dict(ligne(c), attend=(c.get('file') or {}).get('attend'),
+                                    questionnaire=posees.get(c['id']) or 'pas encore posé')
+                               for c in r['cas']
                                if c['etat'] == 'ouvert' and (c.get('file') or {}).get('attend') and c['id'] not in lies]
     # The tickets still describing a value replaced by a settled case, queued for the morning point (2026-11-27).
     try:

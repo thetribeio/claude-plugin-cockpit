@@ -52,7 +52,7 @@ article.carte { background: var(--surface); border: 1px solid var(--line); borde
 article.carte[data-sortie="client"] { border-left-color: var(--client); }
 article.carte[data-sortie="seance"] { border-left-color: var(--seance); }
 article.carte[data-sortie="pm"] { border-left-color: var(--pm); }
-article.carte[data-sortie="ecartee"] { border-left-color: var(--ecartee); }
+article.carte[data-sortie="confirmee"], article.carte[data-sortie="sans_objet"] { border-left-color: var(--ecartee); }
 article.carte.propose { border-left-style: dashed; }
 .ligne1 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .code { font: 500 .75rem var(--f-mono); color: var(--muted); }
@@ -72,7 +72,11 @@ h3 { font: 600 1rem/1.35 var(--f-body); margin: 0; flex: 1 1 260px; min-width: 0
 .sortie[aria-pressed="true"][data-v="client"] { background: var(--client-bg); border-color: var(--client); color: var(--client); }
 .sortie[aria-pressed="true"][data-v="seance"] { background: var(--seance-bg); border-color: var(--seance); color: var(--seance); }
 .sortie[aria-pressed="true"][data-v="pm"] { background: var(--pm-bg); border-color: var(--pm); color: var(--pm); }
-.sortie[aria-pressed="true"][data-v="ecartee"] { background: var(--ecartee-bg); border-color: var(--ecartee); color: var(--ecartee); }
+.sortie[aria-pressed="true"][data-v="confirmee"], .sortie[aria-pressed="true"][data-v="sans_objet"] { background: var(--ecartee-bg); border-color: var(--ecartee); color: var(--ecartee); }
+.sortie:disabled { opacity: .5; cursor: not-allowed; }
+.effet { font-size: .85rem; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+.legende { margin: 0; padding-left: 18px; font-size: .85rem; color: var(--muted); display: grid; gap: 2px; }
+.legende b { color: var(--ink); font-weight: 600; }
 .propose .sortie[aria-pressed="true"] { border-style: dashed; }
 .sous { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sous .sortie { font-size: .82rem; padding: 4px 10px; }
@@ -100,6 +104,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
       <button class="primaire" id="tout" type="button">Tout accepter</button>
       <span class="note" id="note">Le tri proposé (pointillés) s'enregistre carte par carte, ou d'un coup avec « Tout accepter ». Rien ne part chez le client.</span>
     </div>
+    <ul class="legende" id="legende">
+      <li><b>Client</b> : la question part dans le questionnaire du client.</li>
+      <li><b>Séance</b> : tu la gardes pour une réunion (affinage, 3 amigos, COPIL ou autre).</li>
+      <li><b>Je tranche</b> : tu écris la réponse (pour un conflit, tu dis quelle valeur vaut) et le Studio la note.</li>
+      <li><b>Confirmer la décision tranchée</b> : le Studio a déjà la réponse ; la question est fermée dans le Studio, avec cette décision pour réponse.</li>
+      <li><b>Sans objet : clôturer la question</b> : elle n'a plus lieu d'être ; elle est fermée dans le Studio et n'apparaît plus parmi les questions ouvertes. Rien n'est effacé.</li>
+    </ul>
     <div class="alerte" id="alerte" hidden></div>
   </div>
 </header>
@@ -111,7 +122,35 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 (function () {
   const D = JSON.parse(document.getElementById('donnees').textContent);
   const C = D.candidates;
-  const LIB = { client: 'Client', seance: 'Séance', pm: 'Je tranche', ecartee: 'Écartée' };
+  const LIB = { client: 'Client', seance: 'Séance', pm: 'Je tranche', confirmee: 'Confirmer la décision tranchée', sans_objet: 'Sans objet : clôturer la question' };
+  const SORTIES = ['client', 'seance', 'pm', 'confirmee', 'sans_objet'];
+  function refDeja(c) { return c.deja && c.deja.tranchee && c.deja.ref ? c.deja.ref : ''; }
+  function refLisible(ref) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ref || '');
+    return m ? 'la décision du ' + m[3] + '/' + m[2] + '/' + m[1] : ref;
+  }
+  // The former output « ecartee » (stored before 2026-12-02) is read as one of the two that replace it.
+  function lue(c, r) {
+    return r.sortie === 'ecartee' ? Object.assign({}, r, { sortie: refDeja(c) ? 'confirmee' : 'sans_objet', ancienne: true }) : r;
+  }
+  // What the selected output will write, in one line.
+  function effet(c, r) {
+    const q = c.type !== 'conflit', ref = refLisible(refDeja(c));
+    switch (r.sortie) {
+      case 'client': return q ? 'Elle partira dans le questionnaire du client, et le Studio le note sous la question.'
+                              : 'Le conflit sera marqué « attend le client » dans le Studio.';
+      case 'seance': return q ? 'Elle sera gardée pour cette séance, et le Studio le note sous la question.'
+                              : 'Il sera gardé pour cette séance ; le registre des conflits ne change pas.';
+      case 'pm': return q ? 'Ta réponse sera notée sous la question dans le Studio, qui la ferme.'
+                          : 'Le conflit sera tranché dans le Studio selon la valeur que tu choisis.';
+      case 'confirmee': return q ? 'Elle sera fermée dans le Studio, avec ' + ref + ' comme réponse.'
+                                 : r.choix ? 'Le conflit sera tranché dans le Studio d\'après ' + ref + '.'
+                                           : 'Choisis la valeur que ' + ref + ' retient ; sinon le conflit reste ouvert pour toi.';
+      case 'sans_objet': return q ? 'Elle sera fermée dans le Studio comme sans objet ; elle ne reviendra plus.'
+                                  : 'Le conflit sera réglé « simple discussion » : rien ne change dans les documents, le registre garde la trace.';
+    }
+    return '';
+  }
   const SEANCES = [['affinage', 'Affinage'], ['3 amigos', '3 amigos'], ['copil', 'COPIL'], ['autre', 'Autre']];
   const tri = {};            // id -> stored row (from the page's database)
   const pending = {};        // id -> local edits not yet written
@@ -130,17 +169,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     return e;
   }
   function propose(c) {
-    return c.deja && c.deja.tranchee && !c.deja.partielle ? 'ecartee' : 'client';
+    return c.deja && c.deja.tranchee && !c.deja.partielle && c.deja.ref ? 'confirmee' : 'client';
   }
   function ligne(c) {      // the row as it stands: stored, edited, or proposed
-    const r = Object.assign({}, tri[c.id] || { sortie: propose(c) }, pending[c.id] || {});
-    return r;
+    return lue(c, Object.assign({}, tri[c.id] || { sortie: propose(c) }, pending[c.id] || {}));
   }
   function stocke(c) { return !!tri[c.id] || !!pending[c.id]; }
   function manque(c, r) {
     if (r.sortie === 'seance' && !r.seance) return 'choisis la séance';
     if (r.sortie === 'seance' && r.seance === 'autre' && !(r.seance_libelle || '').trim()) return 'nomme la séance';
     if (r.sortie === 'pm' && c.type === 'conflit' && !r.choix) return 'choisis la valeur qui vaut';
+    if (r.sortie === 'confirmee' && !refDeja(c)) return 'aucune décision citée par le Studio';
     if (r.sortie === 'pm' && c.type === 'question' && !(r.reponse || '').trim()) return 'écris ta réponse';
     return '';
   }
@@ -154,10 +193,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     try {
       do {
         encore[id] = false;
-        const r = Object.assign({}, tri[id] || {}, pending[id] || {});
+        const c0 = C.find(x => x.id === id);
+        const r = lue(c0, Object.assign({}, tri[id] || {}, pending[id] || {}));
         const propre = { sortie: r.sortie, maj: new Date().toISOString() };
         if (r.sortie === 'seance') { propre.seance = r.seance || ''; if (r.seance === 'autre') propre.seance_libelle = (r.seance_libelle || '').trim(); }
         if (r.sortie === 'pm') { propre.reponse = (r.reponse || '').trim(); if (r.choix) propre.choix = r.choix; }
+        if (r.sortie === 'confirmee' && r.choix) propre.choix = r.choix;
         await db.doc('tri/' + id).set(propre);
         tri[id] = propre;
         if (!encore[id]) delete pending[id];
@@ -201,6 +242,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     }
     a.append(el('div', { class: 'sorties', role: 'group', 'aria-label': 'Sortie' }));
     a.append(el('div', { class: 'detail' }));
+    a.append(el('p', { class: 'effet' }));
     a.append(el('div', { class: 'etat' }));
     return a;
   }
@@ -211,12 +253,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     a.dataset.sortie = r.sortie;
     a.classList.toggle('propose', !st);
     const s = $('.sorties', a); s.replaceChildren();
-    for (const v of ['client', 'seance', 'pm', 'ecartee'])
-      s.append(bouton(v, LIB[v], r.sortie === v, () => changer(id, { sortie: v }, v !== 'pm')));
+    for (const v of SORTIES) {
+      const b = bouton(v, LIB[v], r.sortie === v, () => changer(id, { sortie: v }, v !== 'pm'));
+      if (v === 'confirmee' && !refDeja(c)) { b.disabled = true; b.title = "Le Studio ne cite aucune décision pour cette question."; }
+      s.append(b);
+    }
     const d = $('.detail', a);
     const garde = d.dataset.pour === r.sortie + (r.seance === 'autre' ? '-autre' : '');
     if (!garde) {
       d.replaceChildren(); d.dataset.pour = r.sortie + (r.seance === 'autre' ? '-autre' : '');
+      if (r.sortie === 'confirmee' && c.type === 'conflit') {
+        const ch = el('div', { class: 'sous choix', role: 'group', 'aria-label': 'Valeur que la décision retient' });
+        ch.append(bouton('remplacer', 'La valeur récente vaut', r.choix === 'remplacer', () => changer(id, { choix: 'remplacer' }, true)));
+        ch.append(bouton('garder', "L'ancienne reste", r.choix === 'garder', () => changer(id, { choix: 'garder' }, true)));
+        d.append(ch);
+      }
       if (r.sortie === 'seance') {
         const sous = el('div', { class: 'sous', role: 'group', 'aria-label': 'Séance' });
         SEANCES.forEach(([v, l]) => sous.append(bouton(v, l, r.seance === v, () => changer(id, { seance: v }, v !== 'autre'))));
@@ -247,6 +298,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
         b.setAttribute('aria-pressed', (r.sortie === 'seance' ? r.seance === v : r.choix === v) ? 'true' : 'false');
       });
     }
+    const ef = $('.effet', a); if (ef) ef.textContent = effet(c, r);
     const e = $('.etat', a), m = manque(c, r);
     e.className = 'etat' + (m ? ' manque' : st && tri[id] && !pending[id] ? ' ok' : '');
     e.textContent = m ? 'À compléter : ' + m + '.' : !st ? 'Proposé, pas encore enregistré.' : pending[id] ? 'Enregistrement…' : 'Enregistré.';
@@ -258,7 +310,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     return stocke(c) && ligne(c).sortie === filtre;
   }
   function compter() {
-    const n = { tout: C.length, atrier: 0, client: 0, seance: 0, pm: 0, ecartee: 0 };
+    const n = { tout: C.length, atrier: 0, client: 0, seance: 0, pm: 0, confirmee: 0, sans_objet: 0 };
     let incomplets = 0;
     for (const c of C) {
       if (!stocke(c)) { n.atrier++; continue; }
@@ -266,7 +318,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
       if (manque(c, r)) incomplets++;
     }
     const f = $('#filtres'); f.replaceChildren();
-    [['tout', 'Toutes'], ['atrier', 'À trier'], ['client', 'Client'], ['seance', 'Séance'], ['pm', 'Je tranche'], ['ecartee', 'Écartée']]
+    [['tout', 'Toutes'], ['atrier', 'À trier'], ['client', 'Client'], ['seance', 'Séance'], ['pm', 'Je tranche'], ['confirmee', 'Confirmée'], ['sans_objet', 'Sans objet']]
       .forEach(([v, l]) => f.append(el('button', { type: 'button', class: 'filtre', 'aria-pressed': filtre === v ? 'true' : 'false', text: l + ' · ' + n[v],
         onclick: () => { filtre = v; compter(); C.forEach(c => { const a = document.getElementById('c-' + c.id); if (a) a.hidden = !visible(c); }); } })));
     const tries = C.length - n.atrier;

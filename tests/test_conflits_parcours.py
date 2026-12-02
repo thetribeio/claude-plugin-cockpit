@@ -498,7 +498,7 @@ class Decisions(Base):
         self.assertEqual(code, 2)
         self.assertIn('Aucun conflit ne répond', out)
         code, out = self.run_cli('ouverts', self.studio)
-        self.assertTrue(out.startswith('« Plafond de remise relevé » :'), out)
+        self.assertTrue(out.startswith('À trancher par toi (1) :\n« Plafond de remise relevé » :'), out)
         self.assertEqual(registre.codes_pour_le_pm(out), [], out)
 
     def test_a_dependent_decision_comes_right_after(self):

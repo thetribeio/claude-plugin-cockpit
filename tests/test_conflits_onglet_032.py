@@ -89,7 +89,51 @@ class Sujets(Base):
         self.assertEqual(par['C1']['epic'], 'Gouvernance du projet')
         self.assertEqual(par['C3']['epic'], 'transverse')
         self.assertEqual((par['C1']['groupe'], par['C3']['groupe']), (1, 0))
-        self.assertEqual(s['attend_client'], [{'id': 'C2', 'sujet': 'Plafond de remise', 'epic': 'transverse'}])
+        # The client's cases carry what an open row carries (values, epic, options), so the PM can settle them (2026-12-02).
+        self.assertEqual([x['id'] for x in s['attend_client']], ['C2'])
+        c2 = s['attend_client'][0]
+        self.assertEqual((c2['sujet'], c2['epic'], c2['attend']), ('Plafond de remise', 'transverse', 'client'))
+        for champ in ('ancienne', 'nouvelle', 'cas', 'options', 'recommande', 'communique'):
+            self.assertIn(champ, c2)
+        self.assertTrue(c2['ancienne']['texte'] and c2['nouvelle']['texte'])
+        self.assertEqual(c2['questionnaire'], 'pas encore posé')     # no .questions-client folder
+        # Where it stands in the client's questionnaires (written by /cockpit:questions-client, read here).
+        qc = self.studio / 'projet' / '.questions-client'
+        qc.mkdir(parents=True)
+        (qc / '2026-12-05.json').write_text(json.dumps({'version': 1, 'questionnaire': '2026-12-05', 'date': '2026-12-05',
+            'questions': [{'id': 'C2', 'sortie': 'client'}, {'id': 'C3', 'sortie': 'seance', 'seance': 'copil'}]}), encoding='utf-8')
+        (qc / 'abime.json').write_text('{', encoding='utf-8')
+        self.assertEqual(self.tab()['attend_client'][0]['questionnaire'], 'dans le questionnaire du 05/12')
+        (qc / '2026-12-05.json').write_text(json.dumps({'questions': [{'id': 'C2', 'sortie': 'seance', 'seance': 'copil'}]}), encoding='utf-8')
+        self.assertEqual(self.tab()['attend_client'][0]['questionnaire'], 'gardé pour une séance (COPIL)')
+
+    def test_a_case_waiting_for_the_client_is_settled_from_the_tab_and_leaves_both_lists(self):
+        # The client answered: the PM settles from the folded block (2026-12-02). The verdict is written and the case
+        # leaves « En attente du client » without coming back as a PM case; the PM's count does not move.
+        pm = self.tab()['pm']
+        r = self.onglet('choisir', 'C2', choix='remplacer')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['etat'], 'tranché')
+        self.assertEqual(self.cas('C2')['tranche']['choix'], 'remplacer')
+        s = self.tab()
+        self.assertEqual([x['id'] for x in s['attend_client']], [])
+        self.assertNotIn('C2', [x['id'] for x in s['ouverts']])
+        self.assertEqual((s['pm'], s['client']), (pm, 0))
+        self.assertIn('Plafond de remise', [x['sujet'] for x in s['journal']])
+        # « Revenir » after that reopens it.
+        self.assertTrue(self.onglet('revenir', 'C2')['ok'])
+        self.assertEqual(self.cas('C2')['etat'], 'ouvert')
+        # Known limit: trancher does not clear « Attend : client » (harmless while settled), so the reopened case goes
+        # back to « En attente du client », not to the PM's list (changing that is conflits.py's, not the tab's).
+        self.assertEqual(self.cas('C2')['file']['attend'], 'client')
+
+    def test_a_case_waiting_for_the_client_goes_back_to_the_pm_with_revenir(self):
+        r = self.onglet('revenir', 'C2')
+        self.assertTrue(r['ok'] and not r['deja'], r)
+        self.assertIsNone(self.cas('C2')['file']['attend'])
+        s = self.tab()
+        self.assertEqual(sorted(x['id'] for x in s['ouverts']), ['C1', 'C2', 'C3'])
+        self.assertEqual(s['attend_client'], [])
 
     def test_an_answer_on_the_groups_main_case_settles_the_group_and_revenir_reopens_it(self):
         r = self.onglet('choisir', 'C1', choix='garder')

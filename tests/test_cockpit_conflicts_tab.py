@@ -235,10 +235,110 @@ class Page(unittest.TestCase):
         self.assertIn('sont à corriger : « Corriger les tickets »', apres)
         self.assertNotIn('1 conflit ouvert', out['projetLigneConflits'])
 
+    def cas_client(self):
+        """A case waiting for the client, as projets.py gives it (the same row as an open case, plus `attend`)."""
+        return {'id': 'C8', 'cas': 'C8', 'sujet': 'Plafond de remise client', 'epic': 'transverse', 'attend': 'client',
+                'ancienne': {'texte': 'remise à 10 %', 'source': 'regles', 'date': '15/09/2026'},
+                'nouvelle': {'texte': 'remise à 15 %', 'source': 'cr', 'date': '03/11/2026'},
+                'communique': False, 'niveau': 'arbitrage', 'groupe': 0, 'recommande': 'à confirmer avec le client',
+                'options': [], 'raisons': [], 'commentaires': [], 'questionnaire': 'pas encore posé'}
+
+    def test_the_header_says_the_cases_waiting_for_the_client_next_to_the_pms(self):
+        vue = self.vue()
+        vue.update(client=28, attend_client=[self.cas_client()])
+        html = self.onglet(vue)['projetConflits']
+        self.assertIn('1 conflit à trancher · 28 en attente du client', html)
+        vue['ouverts'] = []
+        vue['pm'] = 0
+        html = self.onglet(vue)['projetConflits']
+        self.assertIn('Rien à trancher pour toi · 28 en attente du client', html)
+        self.assertNotIn('Aucun conflit ouvert', html)
+        vue['client'], vue['attend_client'] = 0, []
+        self.assertNotIn('en attente du client', self.onglet(vue)['projetConflits'])
+
+    def test_a_client_case_unfolds_with_its_values_and_the_answers_but_the_client_one(self):
+        vue = self.vue()
+        vue.update(client=1, attend_client=[self.cas_client()])
+        out = self.onglet(vue, cliquer=[['data-conflit-replier', 'client'], ['data-conflit-deplier', 'C8']])
+        apres = out['projetConflits'].partition('En attente du client')[2]
+        self.assertIn('remise à 10 %</strong>', apres)
+        self.assertIn('remise à 15 %</strong>', apres)
+        self.assertIn('data-conflit-choix="remplacer" data-cas="C8">Remplacer</button>', apres)
+        self.assertIn('data-conflit-choix="simple discussion" data-cas="C8">Garder tel quel</button>', apres)
+        self.assertNotIn('data-conflit-choix="à confirmer avec le client" data-cas="C8"', apres)
+        self.assertIn('data-conflit-reprendre="C8"', apres)
+        self.assertNotIn('Recommandé', apres)
+        self.assertIn('pas encore posé', apres)
+        # The PM's count does not move: the dot stays on his own cases.
+        self.assertIn('pastille">1<', out['ongletConflits'])
+
+    def test_a_click_on_a_copy_button_shows_what_to_do_and_what_will_happen(self):
+        vue = self.vue()
+        vue['tickets_a_corriger'] = 2
+        html = self.onglet(vue)['projetConflits']
+        self.assertIn('data-copier="/cockpit:conflits tickets" data-apres="', html)
+        # Every command-copying button of the tab says what follows (PM, 2026-12-02).
+        for m in re.finditer(r'<button[^>]*data-copier="[^"]*"[^>]*>', html):
+            self.assertIn('data-apres="', m.group(0), m.group(0))
+        apres = re.search(r'data-copier="/cockpit:conflits tickets" data-apres="([^"]*)"', html).group(1)
+        out = self.onglet(vue, cliquer=[['data-sid', 'local_' + '1' * 36]],
+                          attributs={'data-copier': '/cockpit:conflits tickets', 'data-apres': apres})
+        self.assertFalse(out['noticeCopieHidden'])
+        self.assertIn("Commande copiée : dans la session qui vient de s'ouvrir, colle-la (⌘V) et envoie-la.", out['noticeCopie'])
+        self.assertIn('rien ne part sans ton go', out['noticeCopie'])
+        # No command copied: no notice.
+        out = self.onglet(vue, cliquer=[['data-sid', 'local_' + '1' * 36]])
+        self.assertTrue(out['noticeCopieHidden'])
+
+    def test_the_tickets_line_says_what_the_pm_does_and_what_happens(self):
+        vue = self.vue()
+        vue['tickets_a_corriger'] = 3
+        html = self.onglet(vue)['projetConflits']
+        ligne = re.search(r'<p class="cf-tickets">.*?</p>', html, re.S).group(0)
+        texte = re.sub(r'<[^>]+>', ' ', ligne)
+        self.assertIn('Tickets à corriger (3)', texte)
+        for mot in ('ancienne valeur', 'ton go', 'brouillon', 'la description seulement', 'relis', 'heures ouvrées'):
+            self.assertIn(mot, texte)
+        self.assertEqual(conflits.registre.codes_pour_le_pm(texte), [])
+
+    def test_the_client_block_offers_the_questionnaire_command(self):
+        vue = self.vue()
+        vue.update(client=1, attend_client=[self.cas_client()])
+        apres = self.onglet(vue, cliquer=[['data-conflit-replier', 'client']])['projetConflits'].partition('En attente du client')[2]
+        self.assertIn('data-copier="/cockpit:questions-client"', apres)
+        self.assertIn('Préparer les questions au client', apres)
+        self.assertIn('Si le client répond de vive voix, tranche le cas ici', apres)
+        self.assertIn('(1)</span> · 1 pas encore posé', apres)
+
+    def test_settling_a_client_case_uses_the_same_call_and_moves_it(self):
+        vue = self.vue()
+        vue.update(client=1, attend_client=[self.cas_client()])
+        out = self.onglet(vue, cliquer=[['data-conflit-replier', 'client'], ['data-conflit-choix', 'remplacer']],
+                          attributs={'data-cas': 'C8'},
+                          trancher={'choisir': {'ok': True, 'etat': 'tranché', 'a_la_main': []}})
+        envois = [a for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, [{'dossier': self.A, 'cas': 'C8', 'action': 'choisir', 'choix': 'remplacer'}])
+        html = out['projetConflits']
+        self.assertIn("Tranché à l'instant", html)
+        self.assertIn('data-conflit-revenir="C8"', html.partition("Tranché à l'instant")[2])
+        self.assertNotIn('data-conflit-reprendre="C8"', html)
+
+    def test_putting_a_client_case_back_in_the_pms_list_calls_revenir(self):
+        vue = self.vue()
+        vue.update(client=1, attend_client=[self.cas_client()])
+        out = self.onglet(vue, cliquer=[['data-conflit-replier', 'client'], ['data-conflit-deplier', 'C8'], ['data-conflit-reprendre', 'C8']],
+                          attributs={'data-cas': 'C8'},
+                          trancher={'revenir': {'ok': True, 'etat': 'ouvert', 'defait': [], 'a_la_main': []}})
+        envois = [a for o, a in out['appels'] if o == 'conflits_trancher']
+        self.assertEqual(envois, [{'dossier': self.A, 'cas': 'C8', 'action': 'revenir'}])
+        html = out['projetConflits']
+        self.assertIn('À arbitrer', html)
+        self.assertIn('data-conflit-choix="à confirmer avec le client" data-cas="C8"', html)
+
     def test_each_row_says_its_epic_a_group_is_one_row_and_the_client_cases_are_folded_apart(self):
         vue = self.vue()
         vue['ouverts'][0].update(epic='Gouvernance du projet', groupe=2)
-        vue['attend_client'] = [{'id': 'C8', 'sujet': 'Plafond de remise client', 'epic': 'transverse'}]
+        vue['attend_client'] = [self.cas_client()]
         out = self.onglet(vue)
         html = out['projetConflits']
         self.assertIn('Epic « Gouvernance du projet »', html)
