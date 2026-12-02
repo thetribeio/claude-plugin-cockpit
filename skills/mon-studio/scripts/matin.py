@@ -592,6 +592,11 @@ def conflits_du_jour(dossiers, maintenant=None):
     try:
         c = _charger_conflits()
         reste = c.PASSE_MATIN_CARACTERES
+        try:       # the « Conflits » tab's decisions still waiting in the queue, written before the pass reads the register
+            if hasattr(c, 'appliquer_file'):
+                c.appliquer_file()
+        except Exception:
+            pass
         for d in dossiers:
             try:
                 passage = c.registre.lire_fichier(c.registre.chemin_du_studio(d))['dernier_passage'] \

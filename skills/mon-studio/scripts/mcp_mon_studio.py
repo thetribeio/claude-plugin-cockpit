@@ -432,10 +432,26 @@ def conflits_trancher(arguments):
         if isinstance(s, dict) and isinstance(s.get('dossier'), str)}
     if voulu not in studios or not c.est_un_studio(voulu):
         raise ValueError("Refusé : ce n'est pas un Studio de Mon Studio.")
+    if not hasattr(c, 'onglet_par_la_file'):
+        raise ValueError('Refusé : conflits.py trop ancien (relancer l\'installation de Mon Studio).')
+    # macOS refuses this process any change in Google Drive (2026-12-02): the click goes to a queue in ~/Mon Studio/.parc
+    # and is written to the Studio by a process that has the Drive (conflits.onglet_par_la_file). The register is read
+    # here when macOS allows it, else from Mon Studio's snapshot.
+    cle = p.dossier_normal(dossier)
+    entree = p.lire_instantane().get(cle) or next((v for k, v in p.lire_instantane().items()
+                                                   if os.path.realpath(k) == str(voulu)), {})
+    try:
+        base = c.registre.lire_existant(c.registre.chemin_du_studio(voulu))[0]
+    except OSError:
+        base = entree.get('conflits') if isinstance(entree.get('conflits'), str) else None
+        if base is None:
+            return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
+                    'erreur': "le registre du Studio ne peut pas être lu d'ici : tranche dans la session des conflits"}
     try:
         with CALCUL:   # one writer at a time with the board's computation, which reads the register
-            r = c.onglet(str(voulu), arguments.get('action'), arguments.get('cas'), arguments.get('choix'), texte,
-                         p.identite())
+            r = c.onglet_par_la_file(str(voulu), arguments.get('action'), arguments.get('cas'), arguments.get('choix'),
+                                     texte, p.identite(), base=base or '', garde_groupes=entree.get('conflits_groupes'),
+                                     garde_tickets=entree.get('conflits_tickets'))
     except (PermissionError, getattr(c.registre, 'Illisible', OSError)) as exc:
         return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
                 'erreur': f"le registre du Studio ne peut pas être écrit d'ici ({exc}) : tranche dans la session des conflits"}

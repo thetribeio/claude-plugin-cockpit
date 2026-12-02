@@ -1555,3 +1555,131 @@ def copier_dans_mon_studio(studio, maintenant=None):
             pass
         return False
     return True
+
+
+# ---------- the tab's decisions waiting for the Drive (2026-12-02)
+#
+# The connector that serves Mon Studio's page is started by the desktop app through its `disclaimer` helper, so macOS
+# treats its python3 as a process of its own, without the consent to change files in Google Drive: every write of the
+# « Conflits » tab failed (« Operation not permitted », 02/12 on a real Studio). The connector now never writes the
+# Studio: each click is an entry of ~/Mon Studio/.parc/conflits-file.json, where it may write. The tab and every count
+# read the register with the entries still waiting laid over it (texte_avec_la_file), so a decision shows as taken at
+# once. `conflits.py appliquer-file`, run where the Drive can be written (launched by the cockpit hook at each
+# session's start and turn's end, and before any conflits.py command on that Studio), writes them through the same
+# path as before (conflits.onglet) and takes them out of the queue.
+
+FILE_ONGLET = 'conflits-file.json'
+ACTIONS_FILE = ('choisir', 'revenir', 'commenter')
+
+
+def chemin_file_onglet():
+    return pathlib.Path(os.environ.get('MON_STUDIO') or (pathlib.Path.home() / 'Mon Studio')) / '.parc' / FILE_ONGLET
+
+
+def cle_studio(studio):
+    """The Studio's key in the queue: as Mon Studio names it (NFC, without the app's worktree)."""
+    return _dossier_mon_studio(studio)
+
+
+def meme_studio(a, b):
+    a, b = cle_studio(a), cle_studio(b)
+    return a == b or os.path.realpath(a) == os.path.realpath(b)
+
+
+def _entrees_valides(x):
+    brut = x.get('entrees') if isinstance(x, dict) else None
+    return [e for e in brut or [] if isinstance(e, dict) and isinstance(e.get('id'), str)
+            and isinstance(e.get('studio'), str) and e.get('action') in ACTIONS_FILE
+            and isinstance(e.get('cas'), str) and CAS_ID.match(e['cas'])]
+
+
+def lire_file_onglet(studio=None):
+    """The entries still waiting, oldest first; only those of `studio` when given. [] when none or unreadable."""
+    entrees = _entrees_valides(_lire_json(chemin_file_onglet()))
+    return [e for e in entrees if studio is None or meme_studio(e['studio'], studio)]
+
+
+def modifier_file_onglet(fonction):
+    """Under the lock, in ~/Mon Studio/.parc: `fonction(entries)` gives the new list (None: unchanged). Returns what it
+    returned. Change when the lock stays taken; OSError when the queue cannot be written."""
+    import json
+    chemin = chemin_file_onglet()
+    with verrou(chemin):
+        avant = _entrees_valides(_lire_json(chemin))
+        apres = fonction(list(avant))
+        if apres is not None and apres != avant:
+            tmp = chemin.with_name(f'{chemin.name}.{os.getpid()}.tmp')
+            tmp.write_text(json.dumps({'version': 1, 'entrees': apres}, ensure_ascii=False, indent=1) + '\n',
+                           encoding='utf-8')
+            os.replace(tmp, chemin)
+        return apres
+
+
+def nouvelle_entree(studio, action, cas, choix=None, texte=None, pm=None, quand=None):
+    import uuid
+    return {'id': uuid.uuid4().hex[:12], 'studio': cle_studio(studio), 'action': action, 'cas': cas,
+            'choix': choix, 'texte': texte, 'pm': pm, 'le': maintenant_texte(quand)}
+
+
+def texte_avec_la_file(studio, texte, garde_groupes=None, entrees=None):
+    """The register's text as it will be once the waiting entries of `studio` are written: each one laid over a copy
+    of the text in a temporary folder, by the register's own writers (changer_etat, rattacher_cas, changer_champs) and
+    the same rules as conflits.onglet (a group's main case carries its attached cases). The Studio is never touched;
+    an entry that cannot be laid over is skipped. `texte` itself when nothing waits."""
+    import json
+    import tempfile
+    entrees = lire_file_onglet(studio) if entrees is None else entrees
+    if not entrees or texte is None:
+        return texte
+    with tempfile.TemporaryDirectory(prefix='conflits-file-') as tmp:
+        copie = pathlib.Path(tmp)
+        chemin = chemin_du_studio(copie)
+        chemin.parent.mkdir(parents=True)
+        with open(chemin, 'w', encoding='utf-8', newline='') as f:
+            f.write(texte)
+        g = groupes(studio, garde_groupes)
+        if g:
+            chemin_groupes(copie).parent.mkdir(parents=True, exist_ok=True)
+            chemin_groupes(copie).write_text(json.dumps({'groupes': g}), encoding='utf-8')
+        for e in entrees:
+            try:
+                appliquer_a_la_copie(chemin, e)
+            except (OSError, KeyError, ValueError, RuntimeError):
+                continue
+        with open(chemin, encoding='utf-8', newline='') as f:
+            return f.read()
+
+
+def appliquer_a_la_copie(chemin, e):
+    """One entry on a register file that is a copy (texte_avec_la_file): only the register's lines, as onglet writes
+    them; plans, documents, journal and tickets wait for the real write."""
+    c = next((x for x in lire_fichier(chemin)['cas'] if x['id'] == e['cas']), None)
+    if c is None:
+        return
+    attend = (c.get('file') or {}).get('attend')
+    if e['action'] == 'choisir':
+        if c['etat'] != 'ouvert':
+            return
+        if e.get('choix') == 'à confirmer avec le client':
+            if attend != 'client':
+                rattacher_cas(chemin, {c['id']: {'attend': 'client'}})
+            return
+        changer_etat(chemin, c['id'], e.get('choix'), e.get('pm') or 'le PM', _jour_de(e.get('le')))
+        changer_champs(chemin, c['id'], {'Tranché dans': 'onglet Conflits', 'Reprise': None})
+    elif e['action'] == 'revenir':
+        if c['etat'] == 'ouvert' and attend == 'client':
+            rattacher_cas(chemin, {c['id']: {'attend': None}})
+        elif c['etat'] != 'ouvert':
+            changer_etat(chemin, c['id'])
+            changer_champs(chemin, c['id'], {'Tranché dans': None})
+    elif e['action'] == 'commenter' and c['etat'] == 'ouvert' and _une_ligne(e.get('texte')):
+        changer_champs(chemin, c['id'], {'Reprise': f"en cours {e.get('le') or maintenant_texte()}"},
+                       [('Commentaire du PM', f"{e.get('le') or maintenant_texte()} · {_une_ligne(e['texte'])}")])
+
+
+def _jour_de(le):
+    """« JJ/MM/AAAA HH:MM » → the date for an État line (None: today)."""
+    try:
+        return dt.datetime.strptime(str(le or ''), '%d/%m/%Y %H:%M').date()
+    except ValueError:
+        return None

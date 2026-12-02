@@ -3889,6 +3889,233 @@ def onglet(studio, action, cas, choix=None, texte=None, pm=None, lancer=None):
     return r
 
 
+# ---------- the tab's clicks through a queue (2026-12-02: macOS refuses the connector any change in Google Drive)
+# The connector never writes the Studio: `onglet_par_la_file` checks the click on the register as the tab shows it
+# (registre.texte_avec_la_file), puts it in ~/Mon Studio/.parc/conflits-file.json, then writes it at once only when
+# this process may change the Studio (peut_ecrire: a local Studio, the tests). Otherwise `appliquer_file`, run by a
+# process that has the Drive (the cockpit hook at each session's start and turn's end, any conflits.py command on the
+# Studio, the morning pass), writes it through `onglet`, the same path as before.
+
+FILE_APPLIQUEE_LOG = 'conflits-file.log'
+EN_FILE = "écrit dans le Studio au prochain tour d'une de tes sessions"
+
+
+def peut_ecrire(studio):
+    """True when this process may change the Studio's register: its folder listed and the register opened for writing
+    (nothing written). False for the connector on a Studio in Google Drive (« Operation not permitted »)."""
+    try:
+        dossier = pathlib.Path(studio) / 'projet'
+        os.listdir(dossier)
+        chemin = registre.chemin_du_studio(studio)
+        if chemin.exists():
+            with open(chemin, 'r+b'):
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def _vue_du_registre(studio, texte=None, garde_groupes=None):
+    """{'cas': {id: case}, 'groupes'} : the register with the waiting entries laid over it. `texte`: the register when
+    the Studio cannot be read (Mon Studio's snapshot); else read here."""
+    if texte is None:
+        texte = registre.lire_existant(registre.chemin_du_studio(studio))[0] or ''
+    vu = registre.texte_avec_la_file(studio, texte, garde_groupes)
+    return {'cas': {c['id']: c for c in registre.lire(vu)['cas']}, 'groupes': registre.groupes(studio, garde_groupes)}
+
+
+def _refus_groupe(vue, cid):
+    tete = registre.principal_de(vue['groupes'], cid)
+    if tete == cid:
+        return None
+    p = vue['cas'].get(tete) or {}
+    return {'ok': False, 'cas': cid, 'erreur': f"ce cas fait groupe avec « {une_ligne(p.get('sujet') or tete)} » : "
+                                                "il se tranche avec lui"}
+
+
+def _verifier_choix(vue, cid, choix):
+    """(entry fields, optimistic answer) or (None, refusal), as choisir_dans_onglet decides on the real register."""
+    c = vue['cas'].get(cid)
+    if c is None:
+        return None, {'ok': False, 'cas': cid, 'erreur': 'cas introuvable dans le registre'}
+    refus = _refus_groupe(vue, cid)
+    if refus:
+        return None, refus
+    if c['etat'] != 'ouvert':
+        if c['tranche']['choix'] == choix:
+            return None, {'ok': True, 'cas': cid, 'etat': 'tranché', 'choix': choix, 'deja': True, 'a_la_main': []}
+        return None, {'ok': False, 'cas': cid, 'etat': 'tranché', 'choix': c['tranche']['choix'],
+                      'erreur': f"déjà tranché ({c['tranche']['choix']}) : « revenir » d'abord"}
+    if choix == 'à confirmer avec le client':
+        if (c.get('file') or {}).get('attend') == 'client':
+            return None, {'ok': True, 'cas': cid, 'etat': 'attend le client', 'choix': choix, 'deja': True, 'a_la_main': []}
+        return {'action': 'choisir', 'cas': cid, 'choix': choix}, \
+            {'ok': True, 'cas': cid, 'etat': 'attend le client', 'choix': choix, 'deja': False, 'a_la_main': []}
+    return {'action': 'choisir', 'cas': cid, 'choix': choix}, \
+        {'ok': True, 'cas': cid, 'etat': 'tranché', 'choix': choix, 'deja': False, 'a_la_main': [],
+         'groupe': len(vue['groupes'].get(cid, []))}
+
+
+def deposer_onglet(studio, action, cas, choix=None, texte=None, pm=None, base=None, garde_groupes=None):
+    """Checks one click of the tab on the register as the tab shows it, and puts what must be written in the queue.
+    Returns (answer as `onglet` gives it, with 'en_file', [queued entries]). `base`: the register's text when the Studio
+    cannot be read. ValueError for a malformed call (as `onglet`)."""
+    if action not in ACTIONS_ONGLET:
+        raise ValueError(f'action inconnue : {action!r} ({", ".join(ACTIONS_ONGLET)})')
+    ids = cas if isinstance(cas, list) else [cas]
+    if not ids or not all(isinstance(x, str) and registre.CAS_ID.match(x) for x in ids):
+        raise ValueError('« cas » : un identifiant C<n>, ou une liste pour valider_evidents')
+    if action != 'valider_evidents' and isinstance(cas, list):
+        raise ValueError('« cas » : un seul identifiant pour cette action')
+    pm = ' '.join(str(pm or '').split()) or 'le PM'
+    vue = _vue_du_registre(studio, base, garde_groupes)
+    a_deposer, r, annuler = [], None, None
+    if action == 'choisir':
+        voulu = choix_du_libelle(choix) or (choix if choix in registre.CHOIX else None) \
+            or ('simple discussion' if norm(choix or '') in ('garder', 'garder tel quel') else None)
+        if not voulu:
+            raise ValueError(f"choix inconnu : {choix!r} (remplacer, à confirmer avec le client, simple discussion)")
+        e, r = _verifier_choix(vue, cas, voulu)
+        a_deposer += [e] if e else []
+    elif action == 'valider_evidents':
+        resultats = []
+        for cid in dict.fromkeys(ids):
+            c = vue['cas'].get(cid)
+            rec = ((c or {}).get('file') or {}).get('recommande')
+            if c is None:
+                resultats.append({'ok': False, 'cas': cid, 'erreur': 'cas introuvable dans le registre'})
+            elif c['etat'] == 'ouvert' and not rec:
+                resultats.append({'ok': False, 'cas': cid, 'erreur': 'pas de recommandation : à trancher seul'})
+            else:
+                e, x = _verifier_choix(vue, cid, rec or c['tranche']['choix'])
+                a_deposer += [e] if e else []
+                resultats.append(x)
+        ok = all(x['ok'] for x in resultats)
+        r = {'ok': ok, 'etat': 'tranché' if ok else 'partiel', 'resultats': resultats,
+             'a_la_main': [f"{x['cas']} : {x['erreur']}" for x in resultats if not x['ok']]}
+    elif action == 'revenir':
+        c = vue['cas'].get(cas)
+        refus = _refus_groupe(vue, cas) if c else None
+        if c is None:
+            r = {'ok': False, 'cas': cas, 'erreur': 'cas introuvable dans le registre'}
+        elif refus:
+            r = refus
+        elif c['etat'] == 'ouvert' and (c.get('file') or {}).get('attend') != 'client':
+            r = {'ok': True, 'cas': cas, 'etat': 'ouvert', 'deja': True, 'defait': [], 'a_la_main': []}
+        else:
+            annuler = cas
+            r = {'ok': True, 'cas': cas, 'etat': 'ouvert', 'deja': False, 'defait': ['le cas est rouvert'], 'a_la_main': []}
+    else:
+        t = ' '.join(str(texte or '').split())
+        c = vue['cas'].get(cas)
+        if not t:
+            r = {'ok': False, 'cas': cas, 'erreur': 'commentaire vide'}
+        elif len(t) > registre.COMMENTAIRE_MAX:
+            r = {'ok': False, 'cas': cas, 'erreur': f'commentaire trop long ({registre.COMMENTAIRE_MAX} caractères au plus)'}
+        elif c is None:
+            r = {'ok': False, 'cas': cas, 'erreur': 'cas introuvable dans le registre'}
+        elif c['etat'] != 'ouvert':
+            r = {'ok': False, 'cas': cas, 'etat': 'tranché', 'erreur': "cas déjà tranché : « revenir » d'abord"}
+        else:
+            a_deposer.append({'action': 'commenter', 'cas': cas, 'texte': t})
+            r = {'ok': True, 'cas': cas, 'etat': 'ouvert', 'deja': False, 'reprise': 'en cours'}
+    entrees = [registre.nouvelle_entree(studio, x['action'], x['cas'], x.get('choix'), x.get('texte'), pm)
+               for x in a_deposer]
+    if annuler:
+        # « Revenir » on a decision not written yet: it leaves the queue, nothing to undo in the Studio.
+        revenir = registre.nouvelle_entree(studio, 'revenir', annuler, pm=pm)
+
+        def suite(liste):
+            miennes = [i for i, e in enumerate(liste) if registre.meme_studio(e['studio'], studio) and e['cas'] == annuler]
+            if miennes and liste[miennes[-1]]['action'] == 'choisir':
+                r['defait'] = ["la décision n'était pas encore écrite dans le Studio : elle est annulée"]
+                return [e for i, e in enumerate(liste) if i != miennes[-1]]
+            entrees.append(revenir)
+            return liste + [revenir]
+        registre.modifier_file_onglet(suite)
+    elif entrees:
+        registre.modifier_file_onglet(lambda liste: liste + entrees)
+    r['en_file'] = bool(entrees)
+    r.setdefault('a_la_main', [])
+    return r, entrees
+
+
+def _noter_file(texte):
+    try:
+        with open(registre.chemin_file_onglet().with_name(FILE_APPLIQUEE_LOG), 'a', encoding='utf-8') as f:
+            f.write(f"{registre.maintenant_texte()} {texte}\n")
+    except OSError:
+        pass
+
+
+def appliquer_file(studio=None, lancer=None):
+    """Writes the waiting entries (of `studio`, else of every Studio), oldest first, through `onglet`, and takes each
+    one out of the queue once written, or once refused by the real register (noted in conflits-file.log). A Studio this
+    process may not change (peut_ecrire), or whose register is busy, keeps its entries for a later run. Returns {entry
+    id: onglet's answer} for the entries taken out."""
+    faits = {}
+    if not registre.lire_file_onglet(studio):
+        return faits
+    try:
+        with registre.verrou(registre.chemin_file_onglet().with_name('conflits-file-application')):
+            return _appliquer_file(studio, lancer, faits)
+    except registre.Change:
+        return faits     # another process is writing the queue's entries now
+
+
+def _appliquer_file(studio, lancer, faits):
+    bloques = set()
+    for e in registre.lire_file_onglet(studio):
+        cle = registre.cle_studio(e['studio'])
+        if cle in bloques:
+            continue
+        if not est_un_studio(e['studio']) or not peut_ecrire(e['studio']):
+            bloques.add(cle)
+            continue
+        try:
+            r = onglet(e['studio'], e['action'], e['cas'], e.get('choix'), e.get('texte'), e.get('pm'), lancer)
+        except (registre.Change, registre.Illisible, PermissionError) as exc:
+            bloques.add(cle)
+            _noter_file(f"{cle} {e['cas']} {e['action']} : en attente ({exc})")
+            continue
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            r = {'ok': False, 'cas': e['cas'], 'erreur': str(exc), 'a_la_main': []}
+        faits[e['id']] = r
+        registre.modifier_file_onglet(lambda liste, i=e['id']: [x for x in liste if x['id'] != i])
+        _noter_file(f"{cle} {e['cas']} {e['action']} {e.get('choix') or ''} : "
+                    + ('écrit' if r.get('ok') else f"refusé ({r.get('erreur')})"))
+    return faits
+
+
+def onglet_par_la_file(studio, action, cas, choix=None, texte=None, pm=None, base=None, garde_groupes=None,
+                       lancer=None, garde_tickets=None):
+    """The tab's tool: the click is checked and queued (deposer_onglet), then written at once when this process may
+    change the Studio (the answer is then onglet's own). Otherwise the optimistic answer, with 'en_file': True."""
+    r, entrees = deposer_onglet(studio, action, cas, choix, texte, pm, base, garde_groupes)
+    if entrees and peut_ecrire(studio):
+        faits = appliquer_file(studio, lancer)
+        if all(e['id'] in faits for e in entrees):
+            reels = [faits[e['id']] for e in entrees]
+            if action == 'valider_evidents':
+                par_cas = {x.get('cas'): x for x in reels}
+                resultats = [par_cas.get(x.get('cas'), x) for x in r['resultats']]
+                ok = all(x['ok'] for x in resultats)
+                r = {'ok': ok, 'etat': 'tranché' if ok else 'partiel', 'resultats': resultats,
+                     'a_la_main': [f"{x['cas']} : {y}" for x in resultats for y in x.get('a_la_main') or []]
+                     + [f"{x['cas']} : {x['erreur']}" for x in resultats if not x['ok']]}
+            elif len(reels) == 1:
+                r = reels[0]
+            r['en_file'] = False
+    if r.get('en_file'):
+        r['ecrit'] = EN_FILE
+    r.setdefault('a_la_main', [])
+    try:
+        r['tickets_en_file'] = len(registre.file_tickets(studio, garde_tickets))
+    except Exception:
+        r['tickets_en_file'] = None
+    return r
+
+
 # ---------- rewording a case after the PM's comment (headless, Sonnet, no tool)
 
 CONSIGNE_REFORMULATION = """Tu reformules un conflit du registre d'un Studio (le dossier d'un projet) pour que le PM le tranche d'un coup d'œil. Tu ne tranches jamais : le cas reste ouvert, c'est le PM qui choisit.
@@ -4315,6 +4542,8 @@ def main(argv=None):
     x.add_argument('--reponses', required=True)
     x = sp.add_parser('ouverts'); x.add_argument('studio')
     x = sp.add_parser('compte'); x.add_argument('studio')
+    x = sp.add_parser('appliquer-file', help="écrit dans les Studios les décisions de l'onglet Conflits restées en file")
+    x.add_argument('studio', nargs='?')
     x = sp.add_parser('rattacher'); x.add_argument('studio')
     x.add_argument('--essai', action='store_true', help="montre le résultat sans rien écrire")
     x.add_argument('--corriger', help='JSON : {"C12": "<epic>", "<mots du titre>": "transverse"}, sans modèle')
@@ -4362,6 +4591,13 @@ def main(argv=None):
     x.add_argument('--dernier-passage', help="JJ/MM/AAAA, ou « aucun » ; par défaut la date du dernier rattrapage")
     x.add_argument('--changer', default='[]', help='JSON : [{"quoi": "<mots du titre>", "choix": "<réponse>"}]')
     a = p.parse_args(argv)
+    # The tab's decisions still in the queue are written first: every command reads the register as the PM left it.
+    if a.cmd not in ('appliquer-file', 'reformuler') and getattr(a, 'studio', None):
+        try:
+            if est_un_studio(a.studio):
+                appliquer_file(a.studio)
+        except Exception:
+            pass
     try:
         code = commande(a)
     except PlanDUnAutreStudio as e:
@@ -4419,6 +4655,12 @@ def commande_regrouper(a):
 
 
 def commande(a):
+    if a.cmd == 'appliquer-file':
+        faits = appliquer_file(a.studio)
+        reste = len(registre.lire_file_onglet(a.studio))
+        ecrits = sum(1 for r in faits.values() if r.get('ok'))
+        print(f"Décisions de l'onglet écrites : {ecrits} ; refusées : {len(faits) - ecrits} ; encore en file : {reste}.")
+        return 0
     if a.cmd == 'compte':
         print(texte_compte(a.studio))
         return 0

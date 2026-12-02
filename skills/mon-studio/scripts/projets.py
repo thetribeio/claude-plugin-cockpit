@@ -1126,6 +1126,18 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
         if isinstance(copie, (int, float)) and not isinstance(copie, bool):
             sortie['copie_le'] = time.strftime('%d/%m %H:%M', time.localtime(copie))
             sortie['en_retard'] = activite_session_conflits(d, metas) > copie + RETARD_COPIE_S
+    # The tab's decisions not written to the Studio yet (~/Mon Studio/.parc/conflits-file.json, 2026-12-02): laid over
+    # the register, so the tab, its counts and the global tab show them as taken.
+    sortie['en_file'] = 0
+    if hasattr(reg, 'texte_avec_la_file'):
+        try:
+            attente = reg.lire_file_onglet(d)
+            if attente:
+                garde = ((lire_instantane() if instantane is None else instantane).get(d) or {}).get('conflits_groupes')
+                texte = reg.texte_avec_la_file(d, texte, garde, attente)
+                sortie['en_file'] = len(attente)
+        except Exception:
+            pass
     r = reg.lire(texte)
     sortie['illisibles'] = len(r['illisibles'])
     vu = 0

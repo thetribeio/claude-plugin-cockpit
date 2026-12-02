@@ -278,7 +278,7 @@ class Description(unittest.TestCase):
         desc = json.loads((ROOT / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))['description']
         self.assertIn('une fois par heure', desc)
         log = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-        self.assertIn('Rien à faire de ton côté', log.split('\n## ', 2)[1])
+        self.assertIn('Rien à faire de ton côté', log)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 · 2026-12-02 · onglet Conflits : les décisions passent aussi quand le Studio est dans Google Drive
+
+- Les boutons de l'onglet Conflits (Remplacer, À confirmer avec le client, Garder tel quel, Valider les recommandations, Revenir, Commenter) enregistrent la décision même quand le Studio est dans Google Drive, que macOS interdit à Mon Studio de modifier. La décision s'affiche aussitôt comme prise, compte compris, et s'écrit dans le Studio au tour suivant d'une session du PM (ou à la passe du matin). « Revenir » sur une décision pas encore écrite l'annule simplement.
+
 ## 0.1.0 · 2026-12-01 · première version
 
 Le cockpit du PM qui mène plusieurs projets et plusieurs sessions Claude en même temps : une page épinglée dans l'app Claude dit ce que chaque session attend de lui, projet par projet, avec le bouton qui ouvre la bonne session.
