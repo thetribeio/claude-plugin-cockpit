@@ -1172,6 +1172,9 @@ def compter(cas, auto=None, groupes=None):
     r = repartir(cas, auto, groupes)
     return {'ouverts': len(r['pm']) + len(r['client']) + len(r['mecaniques']), 'pm': len(r['pm']),
             'client': len(r['client']), 'mecaniques': len(r['mecaniques']), 'accord': auto,
+            # PM, 2026-12-03 (Q13): a case judged « for the client » stays the PM's own; this is how many of his cases
+            # carry that proposal (a subset of 'pm'). It goes to the client only when he decides so.
+            'propose_client': sum(1 for c in r['pm'] if c['file']['recommande'] == 'à confirmer avec le client'),
             'evident': sum(1 for c in r['pm'] if c['file']['niveau'] == 'evident'),
             'arbitrage': sum(1 for c in r['pm'] if c['file']['niveau'] == 'arbitrage')}
 
@@ -1191,6 +1194,9 @@ def phrase_compte(c):
     else:
         phrase = (f"{c['pm']} conflit{'s attendent' if c['pm'] > 1 else ' attend'} ta décision "
                   f"({pluriel(n['evident'], 'évident', 'évidents')}, {n['arbitrage']} à trancher un par un)")
+        k = c.get('propose_client') or 0
+        if k:
+            phrase += f", dont {k} que je propose d'envoyer au client si tu es d'accord"
     if c['client']:
         phrase += f", {c['client']} attend{'ent' if c['client'] > 1 else ''} le client"
     m = c.get('mecaniques') or 0
@@ -1228,6 +1234,7 @@ def etat_du_registre(texte, vu=0, reglages=None, aujourdhui=None, groupes=None):
     if n['pm'] and jours >= seuils['relance_jours']:
         raisons.append(f"rien de traité depuis {jours} jours")
     return {'ouverts': n['ouverts'], 'pm': n['pm'], 'client': n['client'], 'mecaniques': n['mecaniques'], 'accord': auto,
+            'propose_client': n['propose_client'],
             'nouveaux': sum(1 for c in pm if c['n'] > (vu or 0)),
             'a_traiter': {'evident': n['evident'], 'arbitrage': n['arbitrage']},
             'jours': jours, 'relance': bool(raisons), 'raison': ', '.join(raisons), 'seuils': seuils,

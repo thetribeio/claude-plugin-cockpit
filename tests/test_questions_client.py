@@ -220,7 +220,11 @@ class LesConflits(Base):
         self.assertIn('C1', groupe)            # same subject as QO-002: under it
         self.assertEqual(self.une('QO-002', r)['doublons'][0]['raison'], 'C1 cite QO-002')
 
-    def test_a_case_to_confirm_with_the_client_not_yet_attached_is_kept(self):
+    def test_a_case_only_recommended_for_the_client_stays_the_pms_first(self):
+        # Q13 (2026-12-03): C2 is recommended « à confirmer avec le client » but nobody sent it: not the client's.
+        self.assertEqual([c['id'] for c in qc.conflits_client(self.studio)], ['C1'])
+
+    def test_a_case_to_confirm_with_the_client_not_yet_attached_is_kept_in_the_old_list(self):
         c = self.une('C2', self.releve(True))
         self.assertEqual((c['type'], c['proposition'], c['epic']), ('conflit', 'un seuil par produit', ''))
         self.assertIn('Avant : un seuil par site', c['question'])

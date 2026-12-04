@@ -1139,7 +1139,7 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
     d = dossier_normal(dossier)
     sortie = {'ouverts': [], 'illisibles': 0, 'session': session_conflits(d, metas), 'titre_session':
               titre_session_conflits(d), 'commande': '/cockpit:conflits', 'lu': True, 'nouveaux': 0, 'relance': False,
-              'raison': '', 'a_traiter': {'evident': 0, 'arbitrage': 0}, 'pm': 0, 'client': 0, 'mecaniques': 0, 'accord': None, 'jours': 0, 'dernier_passage': None,
+              'raison': '', 'a_traiter': {'evident': 0, 'arbitrage': 0}, 'pm': 0, 'client': 0, 'propose_client': 0, 'mecaniques': 0, 'accord': None, 'jours': 0, 'dernier_passage': None,
               'journal': [], 'tranches': 0, 'verification': None, 'premiere': None, 'relecture': None,
               'copie_le': None, 'en_retard': False, 'tickets_a_corriger': 0, 'attend_client': []}
     reg = _charger_registre()
@@ -1190,7 +1190,7 @@ def conflits_du_registre(dossier, metas=None, instantane=None, depuis_connecteur
         vu, seuils = _vu_et_reglages(reg, d, instantane)
         x = reg.etat_du_registre(texte, vu, seuils, groupes=groupes)
         sortie.update({k: x[k] for k in ('nouveaux', 'relance', 'raison', 'a_traiter', 'jours', 'seuils', 'max_id',
-                                         'pm', 'client', 'mecaniques', 'accord') if k in x})
+                                         'pm', 'client', 'propose_client', 'mecaniques', 'accord') if k in x})
     # What the tab lists and counts is what waits for the PM himself (« Attend : client » cases wait for the client,
     # counted apart): the same number as `conflits.py compte`, from registre.etat_du_registre.
     ouverts = [c for c in r['cas'] if c['etat'] == 'ouvert' and not (c.get('file') or {}).get('attend')]

@@ -1440,7 +1440,10 @@ tr.retiree .titre { text-decoration:line-through }
     // The cases waiting for the client are said next to the PM's own (PM, 2026-12-02: 28 were waiting for the client and
     // the header only said « 1 conflit à trancher »: he thought he had answered everything).
     var nClient = clientConflits(c);
-    if (nCas) parts.push(nCas + (nCas > 1 ? " conflits à trancher" : " conflit à trancher") + (nClient ? " · " + nClient + " en attente du client" : ""));
+    // PM, 2026-12-03 (Q13): a case judged « for the client » comes back to the PM first; the header says how many of his
+    // cases carry that proposal, and « en attente du client » counts only those he sent himself.
+    var nPropose = (c && c.propose_client) || 0;
+    if (nCas) parts.push(nCas + (nCas > 1 ? " conflits à trancher" : " conflit à trancher") + (nPropose ? " (dont " + nPropose + " proposé" + (nPropose > 1 ? "s" : "") + " pour le client)" : "") + (nClient ? " · " + nClient + " en attente du client" : ""));
     else if (nClient) parts.push("Rien à trancher pour toi · " + nClient + " en attente du client");
     if (enCours.length) parts.push(enCours.length + (enCours.length > 1 ? " questions de la session" : " question de la session"));
     if (!n && !actives.length && r && r.a_jour && c.dernier_passage) parts[0] = "Studio à jour";

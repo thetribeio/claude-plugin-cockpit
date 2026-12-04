@@ -111,6 +111,12 @@ class Base(unittest.TestCase):
     def cas(self, cid):
         return next(c for c in registre.lire_fichier(self.chemin)['cas'] if c['id'] == cid)
 
+    def rattacher_et_envoyer(self, ids=('C1', 'C4')):
+        """Attach the cases, then the PM sends `ids` to the client (« À confirmer avec le client »): since Q13 (2026-12-03)
+        the attachment never does it by itself."""
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        registre.rattacher_cas(self.chemin, {i: {'attend': 'client'} for i in ids})
+
     def cli(self, *args, faux=None):
         """conflits.main with the model call answered by `faux` (a fake of `claude -p`)."""
         vrai = conflits.appel_tete
@@ -241,12 +247,13 @@ class LeRattachement(Base):
             self.assertIn(f'## {cid} ·', entree)
         self.assertEqual(r['usd'], 0.02)
 
-    def test_it_writes_the_epic_and_the_client_wait_of_the_cases_to_confirm(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+    def test_it_writes_the_epic_and_never_the_client_wait_of_the_cases_to_confirm(self):
+        r = conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.assertEqual(r['client'], ['C1', 'C4'])                        # proposed for the client, nothing written
         self.assertEqual([self.cas(c)['file']['epic'] for c in ('C1', 'C2', 'C3', 'C4')],
                          [f'{EP}-001', f'{EP}-002', 'transverse', f'{EP}-001'])
         self.assertEqual([self.cas(c)['file']['attend'] for c in ('C1', 'C2', 'C3', 'C4')],
-                         ['client', None, None, 'client'])
+                         [None, None, None, None])        # Q13 (2026-12-03): the PM decides alone
         self.assertEqual(self.cas('C1')['file']['epic_texte'], f'{EP}-001 · Créer un site')
 
     def test_an_unknown_epic_in_the_answer_becomes_transverse(self):
@@ -279,7 +286,7 @@ class LeRattachement(Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(F.snapshot(self.studio), octets)
         self.assertIn('Essai : rien', out)
-        self.assertIn(f'{EP}-001 · Créer un site : 2 cas (dont 2 attendent le client)', out)
+        self.assertIn(f'{EP}-001 · Créer un site : 2 cas', out)
 
     def test_without_claude_the_keywords_do_it_and_it_is_said(self):
         os.environ['CONFLITS_JUGEMENT'] = 'sous-agents'
@@ -319,10 +326,10 @@ class LeRattachement(Base):
         self.assertEqual(code, 0, out)
         lignes = out.splitlines()
         self.assertIn('Rattachement fait par le modèle', lignes[0])
-        self.assertIn(f'{EP}-001 · Créer un site : 2 cas (dont 2 attendent le client)', lignes)
+        self.assertIn(f'{EP}-001 · Créer un site : 2 cas', lignes)
         self.assertIn(f'{EP}-002 · alarmes temperature : 1 cas', lignes)
         self.assertIn('Transverse : 1 cas', lignes)
-        self.assertIn('2 conflits attendent ta décision (1 évident, 1 à trancher un par un), 2 attendent le client.', lignes)
+        self.assertIn("4 conflits attendent ta décision (1 évident, 3 à trancher un par un), dont 2 que je propose d'envoyer au client si tu es d'accord.", lignes)
         self.assertTrue(any(l.startswith('Coût de la lecture : ') and '% de ta semaine' in l for l in lignes), out)
 
 FICHE_COMPLETE = ("# Créer un site\n\n> panneau info\n### 1) Objectifs\n**Objectif principal**\nPermettre à l'opérateur de "
@@ -337,7 +344,7 @@ class LesCasQuiAttendentLeClient(Base):
         return str(pathlib.Path(self.tmp.name) / 'plan-essai.json')
 
     def test_forms_and_the_obvious_list_leave_out_the_cases_that_wait_for_the_client(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))                 # C1 and C4 wait for the client
+        self.rattacher_et_envoyer()                 # C1 and C4 wait for the client
         registre.rattacher_cas(self.chemin, {'C2': {'attend': 'client'}})    # and the obvious one too
         code, out = self.cli('formulaires', self.plan(), '--studio', self.studio)
         self.assertEqual(code, 0, out)
@@ -375,7 +382,7 @@ class LesCasQuiAttendentLeClient(Base):
         self.assertNotIn('ne doit pas partir', entree)
 
     def test_tout_attaches_every_open_case_again_and_keeps_the_client_wait(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         registre.rattacher_cas(self.chemin, {'C1': {'attend': None}})         # the client answered C1
         faux = Faux({'C1': f'{EP}-002', 'C2': f'{EP}-001', 'C3': f'{EP}-002', 'C4': 'transverse'})
         r = conflits.rattacher(self.studio, executer=faux, tout=True)
@@ -384,14 +391,14 @@ class LesCasQuiAttendentLeClient(Base):
                          [f'{EP}-002', f'{EP}-001', f'{EP}-002', 'transverse'])
         self.assertIsNone(self.cas('C1')['file']['attend'])                   # not put back on the client's list
         self.assertEqual(self.cas('C4')['file']['attend'], 'client')          # still waiting
-        self.assertEqual(r['client'], [])
+        self.assertEqual(r['client'], ['C1'])                                 # proposed again, not written
         # without --tout the same call does nothing
         faux2 = Faux(AVIS)
         self.assertEqual(conflits.rattacher(self.studio, executer=faux2)['methode'], 'rien')
         self.assertEqual(faux2.appels, [])
 
     def test_tout_on_the_command_line(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         faux = Faux({'C1': 'transverse', 'C2': 'transverse', 'C3': 'transverse', 'C4': 'transverse'})
         code, out = self.cli('rattacher', self.studio, '--tout', faux=faux)
         self.assertEqual(code, 0, out)
@@ -400,7 +407,7 @@ class LesCasQuiAttendentLeClient(Base):
 
 class LaCorrection(Base):
     def test_corriger_sets_the_epic_of_named_cases_without_any_model_call(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         faux = Faux(AVIS)
         code, out = self.cli('rattacher', self.studio, '--corriger',
                              json.dumps({'C3': f'{EP}-002', 'sondes supprimés': 'transverse'}), faux=faux)
@@ -436,7 +443,7 @@ class LAttenteDuClient(Base):
         self.assertIn('de nouveau ta décision', out)
 
     def test_trancher_and_rouvrir_keep_the_lines(self):
-        self.cli('rattacher', self.studio, faux=Faux(AVIS))
+        self.rattacher_et_envoyer()
         self.cli('trancher', self.studio, 'C1', 'remplacer', '--pm', 'Camille')
         self.assertEqual(self.cas('C1')['etat'], 'tranché')
         self.cli('rouvrir', self.studio, 'C1')
@@ -454,7 +461,7 @@ class OuvertsEnDeuxGroupes(Base):
         return lignes[tete[0]], lignes[tete[0] + 1:tete[1]], lignes[tete[1]], lignes[tete[1] + 1:]
 
     def test_two_groups_and_the_same_count_as_compte(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))               # C1 and C4 wait for the client
+        self.rattacher_et_envoyer()               # C1 and C4 wait for the client
         code, out = self.cli('ouverts', self.studio)
         self.assertEqual(code, 0, out)
         h1, pm, h2, client = self.groupes(out)
@@ -474,7 +481,7 @@ class OuvertsEnDeuxGroupes(Base):
         self.assertIn('En attente du client (0)', h2)
 
     def test_epic_filter_lists_one_epic_and_counts_the_others_apart(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         code, out = self.cli('ouverts', self.studio, '--epic', f'{EP}-001')
         self.assertEqual(code, 0, out)
         h1, pm, h2, client = self.groupes(out)
@@ -499,7 +506,7 @@ class OuvertsEnDeuxGroupes(Base):
         self.assertIn('EP-nnn', out)
 
     def test_a_group_of_duplicates_counts_once_as_compte_does(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         registre.ecrire_groupes(self.studio, {'C1': ['C4']}, 'test')        # C4 attached to C1: both wait for the client
         code, out = self.cli('ouverts', self.studio)
         h1, pm, h2, client = self.groupes(out)
@@ -508,7 +515,7 @@ class OuvertsEnDeuxGroupes(Base):
         self.assertEqual(conflits.compte(self.studio)['client'], 1)
 
     def test_each_client_case_says_where_it_stands(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))               # C1 and C4 wait for the client
+        self.rattacher_et_envoyer()               # C1 and C4 wait for the client
         code, out = self.cli('ouverts', self.studio)                       # no .questions-client folder: tolerated
         self.assertEqual(len([l for l in out.splitlines() if l.endswith('pas encore posé')]), 2, out)
         self.assertIn('Pour les poser au client : /cockpit:questions-client', out)
@@ -525,7 +532,7 @@ class OuvertsEnDeuxGroupes(Base):
         self.assertNotIn('questions-client', out)                          # nothing left to ask: no suggestion
 
     def test_trancher_a_case_that_waits_for_the_client(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         self.assertEqual(self.cas('C1')['file']['attend'], 'client')
         code, out = self.cli('trancher', self.studio, 'C1', 'remplacer', '--pm', 'Camille')
         self.assertEqual(code, 0, out)
@@ -545,16 +552,32 @@ class OuvertsEnDeuxGroupes(Base):
         self.assertEqual(self.cas('C1')['etat'], 'ouvert')
 
     def test_trancher_the_same_case_by_its_title_words(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         code, out = self.cli('trancher', self.studio, 'déclaration avant plan', 'à confirmer avec le client', '--pm', 'Camille')
         self.assertEqual(code, 0, out)
         self.assertEqual(self.cas('C4')['etat'], 'tranché')
 
 
+class LeRetourAuPM(Base):
+    def test_only_the_cases_the_pm_never_chose_go_back(self):
+        # C1 was set by the old automatism, C4 by the PM from the tab (a journal line), nothing else changes
+        registre.rattacher_cas(self.chemin, {'C1': {'attend': 'client'}, 'C4': {'attend': 'client'}})
+        conflits.journal(self.studio, 'Conflit C4 · Création de site : déclaration avant plan : à confirmer avec le client, attend sa réponse')
+        octets = F.snapshot(self.studio)
+        code, out = self.cli('rendre-au-pm', self.studio, '--essai')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 conflit que tu n\'avais pas choisi reviendraient', out)
+        self.assertEqual(F.snapshot(self.studio), octets)
+        code, out = self.cli('rendre-au-pm', self.studio)
+        self.assertEqual((self.cas('C1')['file']['attend'], self.cas('C4')['file']['attend']), (None, 'client'))
+        self.assertIn('3 conflits attendent ta décision', out)
+        self.assertEqual(conflits.rendre_au_pm(self.studio)['rendus'], [])      # second run: nothing left
+
+
 class LeCompte(Base):
     def test_the_headline_is_what_waits_for_the_pm(self):
         self.assertIn('4 conflits attendent ta décision (1 évident, 3 à trancher un par un)', conflits.texte_compte(self.studio))
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         ligne = conflits.texte_compte(self.studio)
         self.assertTrue(ligne.startswith('2 conflits attendent ta décision (1 évident, 1 à trancher un par un), '
                                          '2 attendent le client, relu le '), ligne)
@@ -562,16 +585,33 @@ class LeCompte(Base):
         self.assertEqual((c['ouverts'], c['pm'], c['client'], c['a_traiter']),
                          (4, 2, 2, {'evident': 1, 'arbitrage': 1}))
 
+    def test_cases_judged_for_the_client_stay_the_pms_and_are_counted_as_proposals(self):
+        # Q13 (2026-12-03): the tab and the count agree, no case left for the client without the PM's word.
+        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        c = conflits.compte(self.studio)
+        self.assertEqual((c['pm'], c['client'], c['propose_client']), (4, 0, 2))
+        self.assertIn("4 conflits attendent ta décision (1 évident, 3 à trancher un par un), dont 2 que je propose "
+                      "d'envoyer au client si tu es d'accord", conflits.texte_compte(self.studio))
+        vue = projets.conflits_du_registre(str(self.studio))
+        self.assertEqual((vue['pm'], vue['client'], vue['propose_client']), (4, 0, 2))
+        self.assertEqual(len(vue['ouverts']), 4)
+        # the PM sends one: it leaves his count and his proposals, and is counted as waiting for the client
+        registre.rattacher_cas(self.chemin, {'C1': {'attend': 'client'}})
+        c = conflits.compte(self.studio)
+        self.assertEqual((c['pm'], c['client'], c['propose_client']), (3, 1, 1))
+        # the list the PM reads marks the proposal
+        self.assertIn('proposé pour le client', conflits.texte_ouverts(self.studio))
+
     def test_the_reminder_counts_the_pm_cases_only(self):
         texte = self.chemin.read_text(encoding='utf-8')
         c = registre.etat_du_registre(texte, reglages={'relance_cas': 3, 'relance_jours': 99999})
         self.assertTrue(c['relance'])
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         c = registre.etat_du_registre(self.chemin.read_text(encoding='utf-8'), reglages={'relance_cas': 3, 'relance_jours': 99999})
         self.assertFalse(c['relance'])
 
     def test_mon_studio_shows_the_same_number(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         vue = projets.conflits_du_registre(str(self.studio))
         c = conflits.compte(self.studio)
         self.assertEqual((len(vue['ouverts']), vue['pm'], vue['client']), (c['pm'], c['pm'], c['client']))
@@ -579,12 +619,12 @@ class LeCompte(Base):
         self.assertEqual({x['id'] for x in vue['ouverts']}, {'C2', 'C3'})       # what waits for the client is not listed
 
     def test_the_global_row_carries_the_client_count(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         lignes = projets.conflits_global([{'role': 'pm', 'nom': 'Alpha', 'dossier': str(self.studio)}], [])
         self.assertEqual((lignes[0]['ouverts'], lignes[0]['client']), (2, 2))
 
     def test_the_status_line_says_what_waits_for_the_client(self):
-        conflits.rattacher(self.studio, executer=Faux(AVIS))
+        self.rattacher_et_envoyer()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             conflits.main(['attente', str(self.studio)])
@@ -623,7 +663,7 @@ class ALInscription(Base):
         v = conflits.valider_jugement(plan, {'sujet': s['id'], 'classe': 'PM', 'titre': 'Un titre', 'epic': f'{EP}-001'})
         self.assertIsNone(v['epic'])
 
-    def test_the_case_is_written_with_its_epic_and_its_wait(self):
+    def test_the_case_is_written_with_its_epic_and_never_with_a_client_wait(self):
         jugements = []
         for k, (s, (epic, reco)) in enumerate(zip(self.plan['sujets'][:2], ((f'{EP}-001', 'à confirmer avec le client'), (f'{EP}-002', 'remplacer')))):
             jugements.append({'sujet': s['id'], 'classe': 'PM', 'titre': f"Titre de la décision {k} en clair", 'epic': epic,
@@ -633,7 +673,7 @@ class ALInscription(Base):
         cas = registre.lire_fichier(self.chemin)['cas']
         self.assertEqual(len(cas), 2)
         par_epic = {c['file']['epic']: c['file']['attend'] for c in cas}
-        self.assertEqual(par_epic, {f'{EP}-001': 'client', f'{EP}-002': None})
+        self.assertEqual(par_epic, {f'{EP}-001': None, f'{EP}-002': None})     # Q13: « for the client » is no departure
         c1 = next(c for c in cas if c['file']['epic'] == f'{EP}-001')
         self.assertEqual(c1['file']['epic_texte'], f'{EP}-001 · Créer un site')
 
@@ -648,7 +688,7 @@ class LaPasseDuMatin(Base):
             x = conflits.passe_auto(self.studio, executer=faux)
             self.assertEqual(len(faux.appels), 1)
             self.assertEqual(x['cas_rattaches'], 4)
-            self.assertEqual((x['cas_ouverts'], x['cas_client']), (2, 2))
+            self.assertEqual((x['cas_ouverts'], x['cas_client']), (4, 0))      # nothing leaves the PM's list alone
             self.assertEqual(x['usd'], 0.02)
             x = conflits.passe_auto(self.studio, executer=faux)
             self.assertEqual(len(faux.appels), 1)                         # nothing left to attach: no call, no cost

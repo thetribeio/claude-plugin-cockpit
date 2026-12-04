@@ -273,14 +273,15 @@ def questions_ouvertes(studio, client, epics, par_ticket):
     return sortie, lues
 
 
-def conflits_client(studio):
-    """The open conflicts waiting for the client: « Attend : client », or recommended « à confirmer avec le client »
-    and not attached yet (no « Epic » line: `conflits.py rattacher` has not seen it). A case attached to another one
-    of the register's groups is not repeated."""
+def conflits_client(studio, avec_proposes=False):
+    """The open conflicts waiting for the client: « Attend : client », set by the PM alone (Q13, 2026-12-03). A case
+    only recommended « à confirmer avec le client » is the PM's first: not listed, unless `avec_proposes` (the list
+    as it was before Q13, which `inscrire` still reads). A case attached to another one of the register's groups is
+    not repeated."""
     sortie = []
     for c in registre.ouverts(studio)['ouverts']:
         f = c['file']
-        if not (f['attend'] == 'client' or (f['recommande'] == CLIENT_RECO and not f['epic'])):
+        if not (f['attend'] == 'client' or (avec_proposes and f['recommande'] == CLIENT_RECO and not f['epic'])):
             continue
         a, n = c['ancienne'], c['nouvelle']
         sortie.append({
@@ -452,7 +453,7 @@ def releve(studio, avec_conflits=False):
     client = noms_du_client(studio)
     qo, lues = questions_ouvertes(studio, client, epics, epics_des_tickets(studio, epics))
     ids_uniques(qo)
-    cf = conflits_client(studio) if avec_conflits else []
+    cf = conflits_client(studio, avec_proposes=True) if avec_conflits else []
     tout = regrouper(qo + cf)
     parties, illisibles = deja_parties(studio)
     gardees, exclues = [], []

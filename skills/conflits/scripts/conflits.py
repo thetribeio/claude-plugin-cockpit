@@ -20,6 +20,7 @@
     conflits.py compte    <studio>                                        what waits for the PM, and for the client
     conflits.py rattacher <studio> [--essai] [--tout] [--corriger JSON]          each open case to its epic (one Sonnet call)
     conflits.py attente-client <studio> <Cn> [--fin]                      a case waits for the client (or no more)
+    conflits.py rendre-au-pm <studio> [--essai]                           give back the « Attend : client » the PM never chose
     conflits.py reprendre <studio> [--entree F] [--extraction F [--sortie F | --ecrire --pm NOM]]
                                                                           decisions settled by hand before the tool,
                                                                           into the register as settled (reprise.py)
@@ -1601,17 +1602,16 @@ def epic_dit(epics, quoi):
 
 
 def rattacher(studio, essai=False, corriger=None, executer=None, tout=False):
-    """The attachment of the open cases of `studio` to their epic, and the « Attend : client » of those whose
-    recommendation is « à confirmer avec le client ».
-    - without `corriger`: every open case without `Epic` is attached (one call to the model, else keywords), and gets
-      `Attend : client` when its recommendation says so (only in this run: a case the PM took off the client's list
-      is never put back);
+    """The attachment of the open cases of `studio` to their epic. Never « Attend : client »: a case
+    recommended « à confirmer avec le client » stays the PM's, who decides alone whether it goes to the client (Q13,
+    2026-12-03).
+    - without `corriger`: every open case without `Epic` is attached (one call to the model, else keywords);
     - `tout`: every open case is attached again, the epic already written is replaced (a case already waiting for the
       client stays so; nothing else changes);
     - `corriger` ({'C12': an epic id, or 'transverse'}, cases by id or title words): those cases' epic is set or
       replaced, no model, nothing else.
     `essai`: nothing is written. Returns {'methode': 'modèle' | 'mots-clés' | 'correction' | 'rien', 'raison', 'epics',
-    'attribution': {case id: epic id}, 'client': [case ids newly set], 'usd', 'ecrits': [case ids written], 'apres':
+    'attribution': {case id: epic id}, 'client': [case ids whose recommendation is « à confirmer avec le client »: proposals, nothing written], 'usd', 'ecrits': [case ids written], 'apres':
     {'epics': {id: [n, dont client]}, 'transverse': [n, client], 'sans': n, 'compte': compter}}; ValueError on a
     correction that names nothing known (nothing is written then)."""
     epics = epics_du_studio(studio)
@@ -1657,8 +1657,9 @@ def rattacher(studio, essai=False, corriger=None, executer=None, tout=False):
                 sortie['methode'] = 'mots-clés'
             for c in a_faire:
                 ligne = {'epic': texte_epic_du_cas(epics, sortie['attribution'][c['id']])}
-                if attend_le_client(c) and not c['file']['attend'] and not c['file']['epic']:
-                    ligne['attend'] = 'client'
+                # Q13 (2026-12-03): a case judged « for the client » stays the PM's until he decides so; only
+                # the count says how many carry that proposal.
+                if attend_le_client(c) and not c['file']['attend']:
                     sortie['client'].append(c['id'])
                 changements[c['id']] = ligne
     if changements and not essai:
@@ -2549,7 +2550,7 @@ def enregistrer_decision(plan, d):
             'ajoute_par': AJOUTE_PAR.get(plan.get('mode'), 'rattrapage'),
             # The case's epic (asked of the judge) and who it waits for (« Conflits à chaud »): written with the case.
             'epic_texte': texte_epic_du_cas(epics_du_plan(plan), d.get('epic')) if d.get('epic') else '',
-            'attend': 'client' if d.get('recommande') == 'à confirmer avec le client' else None}
+            'attend': None}           # Q13: « for the client » is a proposal to the PM, never a departure
     d['cas'] = registre.ajouter(chemin_registre(plan), d['titre'], a, n, d['communique'], plan['date'],
                                 par_sources=True, file=file, fusionner=True)
     return d['cas']
@@ -3283,7 +3284,8 @@ def texte_ouverts(studio, epic=None):
         return (f"« {e(c['sujet'])} » : avant, {e(c['ancienne']['texte'])} ({registre.chemin_lisible(c['ancienne']['source'])}, "
                 f"{c['ancienne']['date']}) ; maintenant, {e(c['nouvelle']['texte'])} "
                 f"({registre.chemin_lisible(c['nouvelle']['source'])}, {c['nouvelle']['date']}) · déjà dit au client : "
-                f"{'oui' if c['communique'] else 'non'}")
+                f"{'oui' if c['communique'] else 'non'}"
+                + (" · proposé pour le client : à toi de décider s'il part" if attend_le_client(c) else ''))
     sortie = []
     if not r['ouverts'] and not r['illisibles']:
         sortie.append('Aucun conflit ouvert.')
@@ -3808,6 +3810,29 @@ def _cas_ou_refus(studio, cas_id):
         return None, {'ok': False, 'cas': cas_id, 'erreur': f"ce cas fait groupe avec « {pour_le_pm((p or {}).get('sujet') or tete, t)} » : "
                                                             "il se tranche avec lui"}
     return c, None
+
+
+def choisis_pour_le_client(studio):
+    """Ids of the cases the PM himself sent to the client: the tab's button wrote a line in the Studio's journal
+    (`attendre_le_client`), the sorting page left them in a questionnaire (`projet/.questions-client`)."""
+    try:
+        journal_texte = (pathlib.Path(studio) / 'projet' / 'changelog.md').read_text(encoding='utf-8')
+    except OSError:
+        journal_texte = ''
+    ids = {m.group(1) for m in re.finditer(r'\| Conflit (C\d+) · [^|]*: à confirmer avec le client, attend sa réponse', journal_texte)}
+    return ids | set(questionnaire_des_cas(studio))
+
+
+def rendre_au_pm(studio, essai=False):
+    """Q13 (2026-12-03): the « Attend : client » that an old automatism wrote (the PM never chose them) go back to his
+    list; the ones he sent himself stay. Returns {'rendus': [ids], 'gardes': [ids]}; `essai`: nothing is written."""
+    choisis = choisis_pour_le_client(studio)
+    attendent = [c['id'] for c in registre.ouverts(studio)['ouverts'] if c['file'].get('attend') == 'client']
+    rendus = [i for i in attendent if i not in choisis]
+    if rendus and not essai:
+        registre.rattacher_cas(registre.chemin_du_studio(studio), {i: {'attend': None} for i in rendus})
+        registre.copier_dans_mon_studio(studio)
+    return {'rendus': rendus, 'gardes': [i for i in attendent if i in choisis]}
 
 
 def attendre_le_client(studio, c):
@@ -4635,6 +4660,7 @@ def main(argv=None):
     x = sp.add_parser('trancher'); x.add_argument('studio'); x.add_argument('cas', help='C3, ou des mots de son titre')
     x.add_argument('choix')
     x.add_argument('--pm', required=True)
+    x = sp.add_parser('rendre-au-pm'); x.add_argument('studio'); x.add_argument('--essai', action='store_true')
     x = sp.add_parser('rouvrir'); x.add_argument('studio'); x.add_argument('cas', help='C3, ou des mots de son titre')
     x = sp.add_parser('regrouper', help="regroupe les doublons du registre ; sans --appliquer, montre seulement")
     x.add_argument('studio'); x.add_argument('--appliquer', action='store_true'); x.add_argument('--pm')
@@ -4696,7 +4722,7 @@ def main(argv=None):
 
 # The commands that write the register, or what the PM has seen of it (vu.json, reglages.json): Mon Studio's tab
 # follows them at once (registre.copier_dans_mon_studio). `reprendre` copies only when it writes (--ecrire).
-COPIENT = {'mecaniques', 'rattacher', 'attente-client', 'ecrire', 'valider', 'repondre', 'trancher', 'rouvrir', 'cloturer', 'reprendre', 'regler', 'formulaires',
+COPIENT = {'mecaniques', 'rattacher', 'attente-client', 'rendre-au-pm', 'ecrire', 'valider', 'repondre', 'trancher', 'rouvrir', 'cloturer', 'reprendre', 'regler', 'formulaires',
            'evidents', 'attente', 'ouverts', 'cacher', 'regrouper', 'detacher', 'reformuler'}
 
 
@@ -4903,7 +4929,7 @@ def commande(a):
     if a.cmd == 'cloturer':
         print(cloturer(a.plan, studio=a.studio))
         return 0
-    if a.cmd in ('attente', 'ouverts', 'regler', 'trancher', 'rouvrir', 'rattacher', 'attente-client', 'mecaniques', 'orpheline',
+    if a.cmd in ('attente', 'ouverts', 'regler', 'trancher', 'rouvrir', 'rattacher', 'attente-client', 'rendre-au-pm', 'mecaniques', 'orpheline',
                 'regrouper', 'detacher', 'reformuler') \
             and not est_un_studio(a.studio):
         print(f"« {a.studio} » n'est pas un Studio (pas de .claude/.studio-manifest.json).")
@@ -4937,6 +4963,16 @@ def commande(a):
             print(f"Rien changé, rien écrit : {exc}")
             return 2
         print(texte_rattachement(a.studio, r, a.essai))
+        return 0
+    if a.cmd == 'rendre-au-pm':
+        r = rendre_au_pm(a.studio, a.essai)
+        print(f"{len(r['rendus'])} conflit{'s' if len(r['rendus']) > 1 else ''} que tu n'avais pas choisi{'s' if len(r['rendus']) > 1 else ''} "
+              f"{'reviendraient' if a.essai else 'reviennent'} dans ta liste, {len(r['gardes'])} que tu as envoyé{'s' if len(r['gardes']) > 1 else ''} "
+              f"au client {'resteraient' if a.essai else 'restent'} en attente.")
+        if a.essai:
+            print("Essai : rien n'est écrit.")
+        else:
+            print(registre.phrase_compte(compte(a.studio)) + '.')
         return 0
     if a.cmd == 'attente-client':
         cas, erreur = cas_dits(a.studio, a.cas)

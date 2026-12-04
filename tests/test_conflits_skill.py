@@ -81,7 +81,7 @@ class Skill(unittest.TestCase):
         self.assertEqual(conflits.LOT, 10)
 
     def test_every_command_named_exists(self):
-        commandes = set(re.findall(r'conflits\.py (\w+)', SKILL))
+        commandes = set(re.findall(r'conflits\.py ([\w-]+)', SKILL))
         src = (ROOT / 'skills' / 'conflits' / 'scripts' / 'conflits.py').read_text(encoding='utf-8')
         sous = set(re.findall(r"add_parser\('([\w-]+)'\)", src)) | {'estimer', 'releve'}
         self.assertGreaterEqual(sous, {'lot', 'juger', 'ecrire', 'formulaires', 'repondre', 'evidents', 'valider',

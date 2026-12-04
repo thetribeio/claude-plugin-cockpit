@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 · 2026-12-04 · un conflit « pour le client » reste d'abord au PM
+
+- Un conflit dont la recommandation est « à confirmer avec le client » ne part plus tout seul dans la liste d'attente du client : il reste dans ta liste, compté à part (« dont 9 que je propose d'envoyer au client si tu es d'accord »). Seul toi l'envoies, par « À confirmer avec le client » ; ni le rattachement par epic ni la passe du matin ne le font à ta place.
+- `conflits.py rendre-au-pm <studio> [--essai]` rend à ta liste les « Attend : client » que l'ancien automatisme avait posés sans ton choix, et garde ceux que tu as envoyés toi-même. À lancer en essai d'abord, une fois par Studio ancien.
+
 ## 0.1.5 · 2026-12-04 · la règle des heures de publication quitte le cockpit, page de tri des questions au client refondue
 
 - La règle « Heures de publication » (rien ne part hors des heures ouvrées) était la règle personnelle d'un seul PM : elle n'a plus sa place dans le cockpit. Le fichier de règle optionnelle, l'interrupteur « je veux la règle des heures de publication » et la mention dans le plan d'installation disparaissent. Une ancienne clé `regles_optionnelles` dans `cockpit.json` est simplement ignorée.

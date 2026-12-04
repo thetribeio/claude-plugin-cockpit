@@ -183,20 +183,25 @@ class Niveaux(Base):
 
 
 class Evidents(Base):
-    def rendre_au_pm(self):
-        """The export case waits for the client from its inscription (its recommendation says so); the PM takes it
-        back, as he would once the client has answered: it is then a real decision of his."""
+    def envoyer_au_client(self):
+        """The PM sends the export case to the client (« À confirmer avec le client »): since Q13 (2026-12-03) its
+        recommendation alone never does it."""
         c = next(c for c in registre.lire(self.lire())['cas'] if c['sujet'] == 'Format d’export des commandes')
-        registre.rattacher_cas(self.studio / 'projet' / 'conflits.md', {c['id']: {'attend': None}})
+        registre.rattacher_cas(self.studio / 'projet' / 'conflits.md', {c['id']: {'attend': 'client'}})
+        return c['id']
 
-    def test_a_case_that_waits_for_the_client_is_not_asked_again(self):
+    def test_a_case_recommended_for_the_client_is_asked_of_the_pm_first(self):
         self.plan_ecrit()
+        self.assertEqual(self.lire().count('- **Attend** : client'), 0)         # Q13: nothing leaves by itself
+        code, out = self.run_cli('formulaires', self.plan_chemin)
+        self.assertEqual(len(json.loads(out)['formulaires']), 1)
+
+    def test_a_case_the_pm_sent_to_the_client_is_not_asked_again(self):
+        self.plan_ecrit()
+        self.envoyer_au_client()
         code, out = self.run_cli('formulaires', self.plan_chemin)
         self.assertEqual(json.loads(out)['formulaires'], [])
         self.assertEqual(self.lire().count('- **Attend** : client'), 1)
-        self.rendre_au_pm()
-        code, out = self.run_cli('formulaires', self.plan_chemin)
-        self.assertEqual(len(json.loads(out)['formulaires']), 1)
 
     def test_list_and_one_form_without_code(self):
         self.plan_ecrit()
@@ -211,7 +216,6 @@ class Evidents(Base):
 
     def test_real_decisions_only_in_the_forms(self):
         self.plan_ecrit()
-        self.rendre_au_pm()
         code, out = self.run_cli('formulaires', self.plan_chemin)
         r = json.loads(out)
         self.assertEqual([f['question'].splitlines()[0] for f in r['formulaires']], ['Format d’export des commandes'])
@@ -231,7 +235,6 @@ class Evidents(Base):
 
     def test_taken_out_joins_the_real_questions(self):
         self.plan_ecrit()
-        self.rendre_au_pm()
         code, out = self.run_cli('valider', self.plan_chemin, '--pm', 'Camille', '--sortir', '["plafond de remise"]')
         self.assertEqual(code, 0)
         self.assertIn('Sortis de la liste, posés à part : « Plafond de remise relevé »', out)
@@ -263,7 +266,6 @@ class Evidents(Base):
 
     def test_one_by_one_takes_them_all_out(self):
         self.plan_ecrit()
-        self.rendre_au_pm()
         code, out = self.run_cli('valider', self.plan_chemin, '--pm', 'Camille', '--tous-sortir')
         self.assertEqual(code, 0)
         self.assertEqual(len(json.loads(self.run_cli('formulaires', self.plan_chemin)[1])['formulaires']), 2)
@@ -362,7 +364,7 @@ class Passe(Base):
         self.assertIn('- **Ajouté par** : passe hebdomadaire', texte)
         code, out = self.run_cli('attente', self.studio)
         self.assertIn('marquages sûrs', out)
-        self.assertIn("Cas évidents à valider d'un coup : 1. Vraies décisions, une par une : 0. En attente du client : 1.", out)
+        self.assertIn("Cas évidents à valider d'un coup : 1. Vraies décisions, une par une : 1.", out)
         code, out = self.run_cli('ecrire', chemin, '--pm', 'Camille')
         self.assertIn('marquages posés', out)
         self.assertNotIn('attendent ton go', self.run_cli('attente', self.studio)[1])
