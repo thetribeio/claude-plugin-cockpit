@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Ticket corrections of a settled conflict (/cockpit:conflits), without LLM nor dependency.
 
-    tickets.py heure                                                   business hours now? (read with `date`, Paris)
     tickets.py recherche <studio> [--cas Cn]...                        what to search in the tool, capped, and its cost
     tickets.py dossier                                                 a new working folder, outside the Studio
     tickets.py lot       <studio> <dossier> <k> --sortie F             the tickets read, batch k, for one sub-agent
@@ -10,7 +9,7 @@
     tickets.py brouillons <studio>                                     every draft, grouped, and the one form
     tickets.py valider   <studio> --pm NOM [--ecarter JSON] [--changer JSON] [--tout-ecarter]
                                                                        the PM's one go (free text: set aside, change)
-    tickets.py pousser   <studio>                                      what may be pushed now (nothing out of hours)
+    tickets.py pousser   <studio>                                      the validated drafts, ready to push
     tickets.py verifier  <studio> <Tn> --actuel F --sortie F           re-read just before the push: unchanged ->
                                                                        the description to push is written to F
     tickets.py pousse    <studio> <Tn> [--relu F] [--echec MESSAGE]    the push is done (checked on a re-read), or failed
@@ -23,16 +22,13 @@ byte for byte (ADF: one paragraph before the existing nodes; Markdown: one quote
 a ticket in a status the project sheet lists as internal (« Statuts internes ») may be rewritten (PM, Q16, 2026-11-12).
 A finished ticket is never corrected: it is only named in the recap (Q18).
 
-Nothing is pushed without the PM's explicit go (`valider`), nor out of business hours (Monday to Friday, 8:00 to
-20:00, Paris time, French public holidays excluded): out of hours the go is a preparation and the push is offered at
-the next pass. Just before each push the ticket is read again: if its description changed since the draft, nothing is
+Nothing is pushed without the PM's explicit go (`valider`); once given, the push happens right away, at any hour. Just before each push the ticket is read again: if its description changed since the draft, nothing is
 pushed and the PM is told.
 
 State: `<studio>/projet/.conflits/tickets.json` (next to the register's machine state). Nothing else in the Studio;
 the tickets read go to a working folder outside it.
 """
 import argparse
-import datetime as dt
 import hashlib
 import importlib.util
 import json
@@ -40,7 +36,6 @@ import math
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -52,8 +47,6 @@ _spec.loader.exec_module(registre)
 
 STATE = pathlib.Path('projet') / '.conflits' / 'tickets.json'
 TOOLS = {'jira': 'Jira', 'linear': 'Linear'}
-OPEN_FROM, OPEN_UNTIL = 8, 20          # PM rule « Heures de publication »: 8:00 to 20:00, Paris time
-DAYS = ('lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche')
 
 # The search (PM, Q17, 2026-11-12: « si ça n'ajoute pas trop de conso tokens »): the words of the old value, open
 # tickets only, a few per conflict, short descriptions, one Sonnet sub-agent per batch.
@@ -80,58 +73,6 @@ def _conflits():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-# ---------- time
-
-def easter(year):
-    """Gregorian Easter Sunday (anonymous algorithm)."""
-    a, b, c = year % 19, year // 100, year % 100
-    d, e = b // 4, b % 4
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    month = (h + l - 7 * m + 114) // 31
-    day = (h + l - 7 * m + 114) % 31 + 1
-    return dt.date(year, month, day)
-
-
-def holidays(year):
-    """French public holidays (metropolitan France)."""
-    e = easter(year)
-    fixed = [(1, 1), (5, 1), (5, 8), (7, 14), (8, 15), (11, 1), (11, 11), (12, 25)]
-    return {dt.date(year, m, d) for m, d in fixed} | {e + dt.timedelta(days=1), e + dt.timedelta(days=39),
-                                                      e + dt.timedelta(days=50)}
-
-
-def now_paris():
-    """Paris time, read with `date` (never estimated)."""
-    env = dict(os.environ, TZ='Europe/Paris')
-    out = subprocess.run(['date', '+%Y-%m-%d %H:%M'], capture_output=True, text=True, env=env, check=True).stdout
-    return dt.datetime.strptime(out.strip(), '%Y-%m-%d %H:%M')
-
-
-def is_working_day(day):
-    return day.weekday() < 5 and day not in holidays(day.year)
-
-
-def business_hours(now=None):
-    """{'ouvre': bool, 'maintenant': 'mercredi 11/11 à 23 h 25', 'prochain': 'jeudi 12/11 à 8 h' | None}."""
-    now = now or now_paris()
-    open_now = is_working_day(now.date()) and OPEN_FROM <= now.hour < OPEN_UNTIL
-    nxt = now.date() if (is_working_day(now.date()) and now.hour < OPEN_FROM) else now.date() + dt.timedelta(days=1)
-    while not is_working_day(nxt):
-        nxt += dt.timedelta(days=1)
-    return {'ouvre': open_now, 'maintenant': f"{DAYS[now.weekday()]} {now.strftime('%d/%m')} à {now.hour} h {now.minute:02d}",
-            'prochain': None if open_now else f"{DAYS[nxt.weekday()]} {nxt.strftime('%d/%m')} à {OPEN_FROM} h"}
-
-
-def out_of_hours_line(h):
-    return (f"Hors des heures ouvrées ({h['maintenant']}) : rien ne part. Ton go vaut préparation ; "
-            f"je te propose le push au prochain passage, à partir de {h['prochain']}.")
 
 
 # ---------- descriptions (Markdown text for Linear, ADF document for Jira)
@@ -756,7 +697,7 @@ def drafts(studio):
                 "Dans « Autre », tu peux en écarter un (« écarte <titre> ») ou changer son texte "
                 "(« pour <titre>, écris … »).")
     options = [{'label': LABEL_GO + RECOMMENDED,
-                'description': 'Chaque ticket reçoit sa correction, en heures ouvrées seulement (lundi à vendredi, 8 h à 20 h).'},
+                'description': 'Chaque ticket reçoit sa correction, tout de suite, à toute heure.'},
                {'label': LABEL_ALL_ASIDE, 'description': 'Aucun ticket ne change ; les brouillons sont mis de côté.'},
                {'label': LABEL_DISCUSS, 'description': "Tu m'expliques, on en parle, puis tu me reposes la question."}]
     return {'texte': '\n'.join(lines), 'n': n,
@@ -777,7 +718,7 @@ def _ambiguous(what, found):
     return f"plusieurs tickets répondent à « {what} » : " + ' ; '.join(f"« {d['titre']} »" for d in found) + '. Lequel ?'
 
 
-def validate(studio, pm, aside=(), change=(), all_aside=False, now=None, today=None):
+def validate(studio, pm, aside=(), change=(), all_aside=False, today=None):
     """The PM's one go. Set-aside tickets never go; a changed one takes the PM's text as its dated addition (a
     rewrite takes it as its whole new description). A word that points at no ticket or at several writes nothing."""
     data = load(studio)
@@ -820,23 +761,17 @@ def validate(studio, pm, aside=(), change=(), all_aside=False, now=None, today=N
         d['etat'], d['go_le'], d['go_par'] = 'valide', date, pm
     save(studio, data)
     n_ok = sum(1 for d in items if d['etat'] == 'valide')
-    h = business_hours(now)
     point = f"{n_ok} ticket{'s' if n_ok > 1 else ''} à pousser, {len(out)} écarté{'s' if len(out) > 1 else ''}."
-    if n_ok and not h['ouvre']:
-        point += ' ' + out_of_hours_line(h)
-    return {'valides': n_ok, 'ecartes': len(out), 'erreurs': [], 'point': point, 'heures': h}
+    return {'valides': n_ok, 'ecartes': len(out), 'erreurs': [], 'point': point}
 
 
-def to_push(studio, now=None):
-    """What may be pushed now: the validated drafts, only in business hours."""
+def to_push(studio):
+    """What may be pushed now: the validated drafts, at any hour."""
     items = pending(load(studio), ('valide',))
-    h = business_hours(now)
     if not items:
-        return {'pousser': [], 'heures': h, 'message': 'Aucun ticket validé en attente.'}
-    if not h['ouvre']:
-        return {'pousser': [], 'heures': h, 'message': out_of_hours_line(h)}
+        return {'pousser': [], 'message': 'Aucun ticket validé en attente.'}
     return {'pousser': [{'id': d['id'], 'outil': d['outil'], 'cle': d['cle'], 'titre': d['titre']} for d in items],
-            'heures': h, 'message': f"{len(items)} ticket{'s' if len(items) > 1 else ''} à pousser, un par un, chacun relu juste avant."}
+            'message': f"{len(items)} ticket{'s' if len(items) > 1 else ''} à pousser, un par un, chacun relu juste avant."}
 
 
 def _find(data, ticket_id):
@@ -864,16 +799,13 @@ def unchanged(d, current):
     return text_fingerprint(current) == d.get('empreinte_texte', text_fingerprint(d['avant']))
 
 
-def verify(studio, ticket_id, current, out_file=None, now=None, today=None):
-    """Just before a push: the hour again, then the ticket as read now against the draft. Unchanged: the description
+def verify(studio, ticket_id, current, out_file=None, today=None):
+    """Just before a push: the ticket as read now against the draft. Unchanged: the description
     to push is written to `out_file` (outside the Studio). Changed: nothing is pushed, the PM is told."""
     data = load(studio)
     d = _find(data, ticket_id)
     if not d or d['etat'] != 'valide':
         return {'pousser': False, 'message': f'{ticket_id} : aucun ticket validé sous ce nom.'}
-    h = business_hours(now)
-    if not h['ouvre']:
-        return {'pousser': False, 'message': out_of_hours_line(h)}
     if current is None or (isinstance(current, (dict, list)) and not (isinstance(current, dict) and current.get('type') == 'doc')
                            and not any(isinstance(i, dict) and normalize(i)['lu'] for i in _issues(current))):
         return {'pousser': False, 'message': f"« {d['titre']} » n'a pas pu être relu dans {TOOLS.get(d['outil'], d['outil'])} : "
@@ -929,8 +861,8 @@ def pushed(studio, ticket_id, reread=None, failure=None, today=None):
     return {'message': f"« {d['titre']} » corrigé."}
 
 
-def status(studio, now=None):
-    """One line for the session's head: drafts waiting for the go, validated tickets waiting for business hours,
+def status(studio):
+    """One line for the session's head: drafts waiting for the go, validated tickets waiting for the push,
     tickets that changed since their draft, settled conflicts whose tickets were not searched yet."""
     data = load(studio)
     n_draft, n_ok, n_changed = (len(pending(data, (s,))) for s in ('brouillon', 'valide', 'change'))
@@ -938,9 +870,7 @@ def status(studio, now=None):
     if n_draft:
         parts.append(f"{n_draft} correction{'s' if n_draft > 1 else ''} de ticket en brouillon, qui attend{'ent' if n_draft > 1 else ''} ton go")
     if n_ok:
-        h = business_hours(now)
-        parts.append(f"{n_ok} ticket{'s' if n_ok > 1 else ''} validé{'s' if n_ok > 1 else ''}, "
-                     + ('à pousser maintenant' if h['ouvre'] else f"à pousser à partir de {h['prochain']}"))
+        parts.append(f"{n_ok} ticket{'s' if n_ok > 1 else ''} validé{'s' if n_ok > 1 else ''}, à pousser maintenant")
     if n_changed:
         parts.append(f"{n_changed} ticket{'s' if n_changed > 1 else ''} changé{'s' if n_changed > 1 else ''} depuis le brouillon, pas poussé{'s' if n_changed > 1 else ''}")
     if project_ref(studio)['outil']:
@@ -962,7 +892,6 @@ def _json_arg(value):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sp = ap.add_subparsers(dest='cmd', required=True)
-    sp.add_parser('heure')
     sp.add_parser('dossier')
     x = sp.add_parser('recherche'); x.add_argument('studio'); x.add_argument('--cas', action='append', default=[])
     x = sp.add_parser('lot'); x.add_argument('studio'); x.add_argument('dossier'); x.add_argument('k', type=int)
@@ -977,9 +906,7 @@ def main(argv=None):
     x = sp.add_parser('pousse'); x.add_argument('studio'); x.add_argument('id'); x.add_argument('--relu'); x.add_argument('--echec')
     x = sp.add_parser('etat'); x.add_argument('studio')
     a = ap.parse_args(argv)
-    if a.cmd == 'heure':
-        r = business_hours()
-    elif a.cmd == 'dossier':
+    if a.cmd == 'dossier':
         r = {'dossier': tempfile.mkdtemp(prefix='cockpit-tickets-')}
     elif a.cmd == 'recherche':
         r = search(a.studio, a.cas)

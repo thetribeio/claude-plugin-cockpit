@@ -297,7 +297,7 @@ class Page(unittest.TestCase):
         ligne = re.search(r'<p class="cf-tickets">.*?</p>', html, re.S).group(0)
         texte = re.sub(r'<[^>]+>', ' ', ligne)
         self.assertIn('Tickets à corriger (3)', texte)
-        for mot in ('ancienne valeur', 'ton go', 'brouillon', 'la description seulement', 'relis', 'heures ouvrées'):
+        for mot in ('ancienne valeur', 'ton go', 'brouillon', 'la description seulement', 'relis'):
             self.assertIn(mot, texte)
         self.assertEqual(conflits.registre.codes_pour_le_pm(texte), [])
 

@@ -53,7 +53,6 @@ Des règles courtes valent dans toutes les sessions du PM, une fois posées par 
 - `livrables.md` : les six exigences d'un support lu par d'autres.
 - `sessions.md` : une session par sujet ou rituel ; le travail long sort du gros contexte, en sous-agent d'abord ; un message sur le sujet d'une autre session reçoit le lien de la bonne session, sans relais ; une session finie s'archive.
 - `passation.md` : après un résumé de contexte, ou quand la session devient lourde, proposer une session neuve, passation écrite d'abord.
-- `heures-publication.md`, optionnelle, sur demande du PM : rien de visible par quelqu'un d'autre hors des heures ouvrées.
 
 Elles ne prennent effet que dans une session ouverte après leur pose. Quand le PM demande ce que font ces règles, réponds avec ces lignes. Ne recopie pas les fichiers.
 

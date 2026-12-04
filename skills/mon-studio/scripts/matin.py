@@ -482,7 +482,7 @@ def preparer(maintenant=None):
 # Un commentaire du PM fait reformuler son cas en fond ; une reformulation échouée (« Reprise : en attente ») ou
 # interrompue est relancée ici, détachée, sans rien demander à la tâche. Un cas tranché « remplacer » entre dans la file
 # des tickets à corriger (projet/.conflits/tickets-a-corriger.json) : la tâche en fait un élément « à traiter » ; la
-# recherche des tickets, leurs brouillons, le go du PM et le push (heures ouvrées) restent ceux de tickets.py, dans la
+# recherche des tickets, leurs brouillons, le go du PM et le push restent ceux de tickets.py, dans la
 # session des conflits.
 
 def suites_des_conflits(studios, maintenant):

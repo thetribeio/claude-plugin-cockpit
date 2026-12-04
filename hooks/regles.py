@@ -2,10 +2,6 @@
 # -*- coding: utf-8 -*-
 """Session-start hook: puts the PM's working rules (regles/*.md) into the session's context.
 
-Optional rules (regles/optionnelles/*.md, the publication hours since the adoption test of 2026-11-02) are given only
-when the PM asked for them: `"regles_optionnelles": ["heures-publication"]` in cockpit.json, set by
-`install.py switch regle heures-publication on`.
-
 The plugin brings the rules without touching the PM's ~/.claude/CLAUDE.md: they come with the plugin and go with
 it, nothing to clean up. A rule the PM already imports in his CLAUDE.md (any `@…` line, whatever its folder) is not
 given twice: it is recognised by its file name, with a plural or singular word counted as the same name
@@ -24,7 +20,6 @@ import sys
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent.parent
 RULES = PLUGIN_ROOT / 'regles'
-OPTIONAL = RULES / 'optionnelles'
 IMPORT = re.compile(r'(?:^|\s)@(\S+\.md)\b')
 
 
@@ -60,20 +55,9 @@ def imported(files):
     return found
 
 
-def optional_wanted(env=None):
-    """The optional rules the PM turned on (cockpit.json, regles_optionnelles), by name."""
-    import json
-    try:
-        state = json.loads((mon_studio(env) / '.parc' / 'cockpit.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return set()
-    wanted = state.get('regles_optionnelles') if isinstance(state, dict) else None
-    return {key(str(n)) for n in wanted} if isinstance(wanted, list) else set()
-
 def all_rules(env=None):
-    """The rules given by default, and the optional ones the PM turned on."""
-    wanted = optional_wanted(env)
-    return sorted(RULES.glob('*.md')) + sorted(r for r in OPTIONAL.glob('*.md') if key(r.name) in wanted)
+    """The rules given to every session."""
+    return sorted(RULES.glob('*.md'))
 
 def rules_to_print(env=None):
     already = imported(claude_md_files(env))

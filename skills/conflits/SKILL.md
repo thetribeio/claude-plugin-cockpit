@@ -20,7 +20,7 @@ Les usages :
 2. **Les cas ouverts** : « où en sont les conflits ? », la liste du registre.
 3. **Les réponses du PM**, en trois niveaux : les marquages sûrs d'un seul geste, les cas évidents d'un seul formulaire, les vraies décisions une par une.
 4. **La relecture**, à la demande : seulement ce qui a changé depuis « Dernier passage ». Chaque passage de l'ingestion inscrit au registre les nouveaux conflits qu'il trouve, sans les trouver tous : Mon Studio suggère donc une passe complète (`/cockpit:conflits-rattrapage`) tous les 30 jours après « Dernier passage » (`repasse_jours` dans `projet/.conflits/reglages.json`, de 1 à 365). Le **point du matin** relit aussi seul chaque jour, sans question, sur chaque Studio dont le PM est responsable, ingestion automatique active ou non (plus bas). Personne n'a à la lancer à la main : ne propose jamais de prompt à coller ni d'envoi à une autre session pour « lancer la passe ».
-5. **Les tickets touchés** par un conflit tranché « remplacer » : leur correction en brouillon, un seul go, poussée en heures ouvrées après relecture du ticket.
+5. **Les tickets touchés** par un conflit tranché « remplacer » : leur correction en brouillon, un seul go, poussée tout de suite après ce go et la relecture du ticket.
 6. **La reprise** des décisions tranchées à la main avant l'outil : inscrites au registre comme tranchées, une fois.
 
 Les trois niveaux (PM, 10/11) :
@@ -81,7 +81,7 @@ Seulement sur cette commande, tapée ou collée par le PM : `/cockpit:conflits` 
 
 ## 2 · Les cas ouverts
 
-`conflits.py attente <studio>` d'abord : les marquages sûrs que la passe du matin a préparés (ils attendent ton go groupé : `conflits.py ecrire <plan de la passe> --pm <prénom>`), le nombre de cas évidents et de vraies décisions, et une ligne « Tickets : … » quand des corrections de tickets attendent (brouillons à valider, tickets validés à pousser, conflits tranchés dont les tickets restent à chercher) : enchaîne alors sur l'usage 5, en tête de la réponse si des tickets validés attendent les heures ouvrées. Puis, si le PM veut le détail, `conflits.py ouverts <studio>` : une ligne par conflit ouvert, par son titre, en deux groupes (« À trancher par toi », « En attente du client »), puis ceux qui ne se lisent pas. Ces commandes notent que le PM a vu les cas : la pastille « nouveaux » de Mon Studio s'éteint. Rends-les tels quels. Un conflit illisible ne bloque pas les autres : dis au PM lequel, par son titre.
+`conflits.py attente <studio>` d'abord : les marquages sûrs que la passe du matin a préparés (ils attendent ton go groupé : `conflits.py ecrire <plan de la passe> --pm <prénom>`), le nombre de cas évidents et de vraies décisions, et une ligne « Tickets : … » quand des corrections de tickets attendent (brouillons à valider, tickets validés à pousser, conflits tranchés dont les tickets restent à chercher) : enchaîne alors sur l'usage 5, en tête de la réponse si des tickets validés attendent d'être poussés. Puis, si le PM veut le détail, `conflits.py ouverts <studio>` : une ligne par conflit ouvert, par son titre, en deux groupes (« À trancher par toi », « En attente du client »), puis ceux qui ne se lisent pas. Ces commandes notent que le PM a vu les cas : la pastille « nouveaux » de Mon Studio s'éteint. Rends-les tels quels. Un conflit illisible ne bloque pas les autres : dis au PM lequel, par son titre.
 
 ## 3 · Les décisions du PM
 
@@ -113,7 +113,7 @@ Quand un conflit est tranché « remplacer », des tickets du projet décrivent 
 Règles (PM, 11-12/11) :
 - Un ticket reçoit par défaut un **ajout daté en tête** (« Mise à jour du 12/11/2026 : code PIN remplace code envoyé par e-mail. ») ; son texte d'origine ne change pas. Seul un ticket dans un statut que la fiche projet liste comme interne (« Statuts internes : À rédiger, Brouillon ») peut être réécrit.
 - Un ticket terminé n'est jamais corrigé : il est seulement nommé dans le récapitulatif.
-- Rien n'est poussé sans le go explicite du PM, ni hors des heures ouvrées (lundi à vendredi, 8 h à 20 h, heure de Paris, jours fériés exclus, lue par le script avec `date`). Hors de ces heures, le go vaut préparation : redis la ligne du script, et propose le push au passage suivant (`conflits.py attente` le rappelle).
+- Rien n'est poussé sans le go explicite du PM. Une fois le go donné, le push part tout de suite.
 - Juste avant chaque push, le ticket est relu dans l'outil. S'il a changé depuis le brouillon, il ne part pas, et le PM est prévenu.
 
 **L'outil**, selon la fiche projet (« Outil ticketing », sinon la ligne « Jira » ou « Linear ») :
@@ -135,7 +135,7 @@ Règles (PM, 11-12/11) :
 - répond en texte libre dans « Autre » : « écarte mot de passe oublié » donne `--ecarter '["mot de passe oublié"]'` ; « pour la connexion, écris : la connexion se fait par code PIN » donne `--changer '[{"quoi": "connexion", "texte": "la connexion se fait par code PIN"}]'` (pour un ajout, le texte devient l'ajout daté ; pour une réécriture, toute la description) ; les deux se combinent, en un seul appel. Si le script dit qu'aucun ticket ou plusieurs répondent, rien n'est écrit : demande lequel, par son titre ;
 - « Tout écarter » : `--tout-ecarter` ; « Discuter d'abord » : explique, puis repose le même encadré.
 
-**Pousser**, seulement après ce go : `tickets.py pousser <studio>`. Hors des heures ouvrées, il ne rend rien à pousser : redis son message et arrête-toi. Sinon, `tickets.py dossier` (un dossier de travail neuf, même au passage suivant), puis pour chaque ticket, l'un après l'autre :
+**Pousser**, seulement après ce go : `tickets.py pousser <studio>`. Il rend les tickets validés qui attendent. Puis `tickets.py dossier` (un dossier de travail neuf, même au passage suivant), puis pour chaque ticket, l'un après l'autre :
 1. relis-le dans l'outil, dans `<dossier>/actuel-<id>.json` (acli : `acli jira workitem view <cle> --fields summary,status,description --json > …`) ;
 2. `tickets.py verifier <studio> <id> --actuel "<dossier>/actuel-<id>.json" --sortie "<dossier>/pousser-<id>.json"` ; s'il dit qu'il ne faut pas pousser (ticket changé, terminé, sorti d'un statut interne, ou pas relu), redis son message au PM et passe au suivant. Si le PM veut un nouveau brouillon d'un ticket changé : `tickets.py recherche <studio> --cas <cas rendu par verifier>`, puis les mêmes étapes que « Chercher » ; un ticket déjà corrigé pour ce conflit n'en reçoit jamais un second ;
 3. pousse le fichier de sortie comme description, rien d'autre : acli `acli jira workitem edit --key <cle> --description-file "<dossier>/pousser-<id>.json" --yes` ; connecteur Atlassian `editJiraIssue` avec `contentFormat: "adf"` et ce contenu dans `fields.description` ; Linear, la mise à jour du ticket avec ce Markdown comme description ;
@@ -225,7 +225,7 @@ Aucun code devant le PM : ni numéro de décision, de règle, de question, d'US,
 - Rien n'est supprimé. Un marquage est une ligne ajoutée à côté de l'ancien texte : « ⚠️ Remplacé le {date} par {décision}, source {fichier} — rattrapage du {date} ». Aucun octet existant ne change.
 - Un document parti chez le client (devis, offre, cahier des charges remis, tout `0-commerce/`) est seulement marqué : jamais d'ajout ni de « Règles remplacées » dedans.
 - Le script n'écrit que dans le Studio, dans un .md ou un .txt : jamais le registre hors de ses lignes, un journal de changements, une source datée, une page html ni la story map JSON (lus seulement : ce qu'ils portent va au PM).
-- Rien n'est envoyé à personne. Rien dans Figma ni le JSON de la story map. Dans le ticketing, seulement la description des tickets touchés par un conflit tranché, par l'usage 5 : après le go explicite du PM, en heures ouvrées, après relecture du ticket ; jamais un commentaire, une transition, une assignation ni un nouveau ticket. Le PM décide seul de prévenir le client.
+- Rien n'est envoyé à personne. Rien dans Figma ni le JSON de la story map. Dans le ticketing, seulement la description des tickets touchés par un conflit tranché, par l'usage 5 : après le go explicite du PM, après relecture du ticket ; jamais un commentaire, une transition, une assignation ni un nouveau ticket. Le PM décide seul de prévenir le client.
 - Les écritures passent par le script, jamais par Edit ou Write : c'est lui qui revérifie le passage et ne marque jamais deux fois.
 - Les questions au client restent dans `questions-ouvertes.md` ; le registre ne contient que les conflits.
 

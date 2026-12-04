@@ -48,7 +48,6 @@ Le compteur de Mon Studio ne montre plus qu'un chiffre : les cas qui attendent l
 - Rien ne change dans les documents sans le script ni sans la règle de marquage actuelle (rien supprimé, document parti chez le client seulement marqué).
 - Le registre reste le même fichier, lu aussi par l'ingestion automatique du Studio.
 - Une session de backlog en cours n'est pas interrompue au milieu d'une rédaction de lot : la question attend la fin du lot, sauf avant un push.
-- Heures ouvrées inchangées pour tout ce qui part chez quelqu'un.
 
 ## Hypothèses, et ce que le Studio A en dit déjà
 

@@ -57,7 +57,7 @@ Le suivi propre au questionnaire (questionnaire où la question est partie, séa
 
 ## Contraintes
 
-- Rien ne part chez le client sans le go d'Eric, ni hors heures ouvrées. Le partage de la page compte comme envoi.
+- Rien ne part chez le client sans le go d'Eric. Le partage de la page compte comme envoi.
 - Aucun essai dans un vrai Studio : copie protégée (les plans des conflits gardent le chemin du vrai Studio, l'essai les réécrit vers la copie).
 - Registre au même format, compatible avec la correction des doublons et les conflits à chaud.
 - Le client doit avoir un compte claude.ai et être invité en éditeur pour que ses réponses s'enregistrent. Sinon, la page garde ses réponses sur son appareil et propose « Copier mes réponses » ; le kit sait relire ce texte collé.

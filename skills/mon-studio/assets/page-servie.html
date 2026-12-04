@@ -1645,7 +1645,7 @@ tr.retiree .titre { text-decoration:line-through }
       " : ce qu'elle vient d'inscrire apparaît ici d'ici quelques minutes.</p>";
     if (c.tickets_a_corriger > 0) h += '<p class="cf-tickets"><strong>Tickets à corriger (' + c.tickets_a_corriger + ")</strong> · Des conflits tranchés « remplacer » peuvent laisser des tickets qui décrivent encore l'ancienne valeur. " +
       "Le bouton ouvre une session : Claude cherche ces tickets (le coût t'est annoncé, tu donnes ton go), prépare les corrections en brouillon, la description seulement, et tu les relis ; " +
-      "rien ne part sans ton go, et seulement en heures ouvrées. " + boutonTicketsConflits(c) + "</p>";
+      "rien ne part sans ton go. " + boutonTicketsConflits(c) + "</p>";
     if (c.lu === false) h += '<p class="empty">Le registre des conflits n\'a pas pu être lu : il s\'affiche après le prochain calcul de Mon Studio hors de l\'app.</p>';
     else if (!n && c.en_retard) h += "";
     else if (!n && !enCours.length && !tranchesIci.length && c.verification === "jamais") h += '<p class="empty">' + esc(c.texte_premiere || "Le premier relevé des conflits n'est pas encore fait.") + "</p>";

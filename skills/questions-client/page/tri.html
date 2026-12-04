@@ -3,7 +3,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* Layout: one sticky sorting bar (counts that filter, « Tout accepter »), then cards grouped by epic, one column. */
+/* Layout: one sticky sorting bar (counts that filter, epic filter, « Tout accepter »), then the cards in four sections by effort
+   (already settled, partly settled, open conflicts, no answer), one column. Each card names its epic. */
 :root {
   --bg: #f5f6f8; --surface: #ffffff; --line: #dde1e8; --ink: #1b2230; --muted: #5d6778;
   --accent: #2456c9; --accent-ink: #ffffff;
@@ -45,9 +46,19 @@ button.primaire:disabled { opacity: .55; cursor: default; }
 .note { color: var(--muted); font-size: .85rem; }
 .alerte { color: var(--warn); font-size: .88rem; }
 main .wrap { padding-block: 18px 48px; display: grid; gap: 26px; }
-section.epic { display: grid; gap: 12px; }
-section.epic h2 { font: 600 1rem/1.3 var(--f-display); margin: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-section.epic h2 .n { color: var(--muted); font: 400 .85rem var(--f-body); }
+section.rang { display: grid; gap: 12px; }
+section.rang[hidden] { display: none; }
+section.rang header { display: grid; gap: 4px; }
+section.rang h2 { font: 600 1rem/1.3 var(--f-display); margin: 0; display: flex; gap: 8px 12px; align-items: baseline; flex-wrap: wrap; }
+section.rang h2 .n { color: var(--muted); font: 400 .85rem var(--f-body); font-variant-numeric: tabular-nums; }
+section.rang h2 button { margin-left: auto; }
+section.rang p.sous-titre { margin: 0; color: var(--muted); font-size: .85rem; }
+.epic-tag { font: 500 .75rem var(--f-body); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.epics { font-size: .85rem; }
+.epics summary { cursor: pointer; color: var(--accent); }
+.epics .filtres { padding-top: 6px; }
+.prop-modele { margin: 0; overflow-wrap: anywhere; border: 1px dashed var(--line); border-radius: 6px; padding: 6px 10px; color: var(--muted); }
+.prop-modele b { color: var(--ink); font-weight: 600; }
 article.carte { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; border-left: 4px solid var(--line); }
 article.carte[data-sortie="client"] { border-left-color: var(--client); }
 article.carte[data-sortie="seance"] { border-left-color: var(--seance); }
@@ -63,6 +74,21 @@ h3 { font: 600 1rem/1.35 var(--f-body); margin: 0; flex: 1 1 260px; min-width: 0
 .prop b, .q b { color: var(--ink); font-weight: 600; }
 .deja { font-size: .88rem; background: var(--ecartee-bg); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; }
 .deja.partielle { background: var(--seance-bg); }
+.apercu { display: grid; gap: 6px; cursor: pointer; }
+.apercu .q { font-size: 1rem; }
+.avmt { margin: 0; overflow-wrap: anywhere; }
+.avmt b { font-weight: 600; }
+.voir { justify-self: start; font: 500 .85rem var(--f-body); color: var(--accent); background: none; border: 0; padding: 2px 0; cursor: pointer; text-decoration: underline; }
+.plein { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; font-size: .9rem; }
+.plein[hidden] { display: none; }
+.plein h4 { font: 600 .78rem var(--f-body); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 2px; }
+.plein p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.formule { font-size: .9rem; background: var(--client-bg); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; display: grid; gap: 4px; justify-items: start; }
+.formule[hidden], .retour[hidden] { display: none; }
+.noteblock { display: grid; gap: 6px; }
+textarea.note-pm { font: .9rem var(--f-body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; width: 100%; box-sizing: border-box; min-height: 40px; resize: vertical; }
+.retour { font-size: .88rem; background: var(--pm-bg); border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; display: grid; gap: 6px; justify-items: start; }
+.petit { font: 500 .82rem var(--f-body); border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 4px 10px; cursor: pointer; }
 .meme { font-size: .85rem; color: var(--muted); }
 .meme summary { cursor: pointer; }
 .meme ul { margin: 4px 0 0; padding-left: 18px; }
@@ -75,6 +101,10 @@ h3 { font: 600 1rem/1.35 var(--f-body); margin: 0; flex: 1 1 260px; min-width: 0
 .sortie[aria-pressed="true"][data-v="confirmee"], .sortie[aria-pressed="true"][data-v="sans_objet"] { background: var(--ecartee-bg); border-color: var(--ecartee); color: var(--ecartee); }
 .sortie:disabled { opacity: .5; cursor: not-allowed; }
 .effet { font-size: .85rem; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+.aide { font-size: .85rem; color: var(--muted); }
+.aide summary { cursor: pointer; color: var(--accent); }
+.aide[open] { flex-basis: 100%; display: grid; gap: 6px; }
+.aide .note { margin: 4px 0 0; }
 .legende { margin: 0; padding-left: 18px; font-size: .85rem; color: var(--muted); display: grid; gap: 2px; }
 .legende b { color: var(--ink); font-weight: 600; }
 .propose .sortie[aria-pressed="true"] { border-style: dashed; }
@@ -88,7 +118,7 @@ textarea.reponse { width: 100%; box-sizing: border-box; min-height: 64px; resize
 .etat { font-size: .8rem; color: var(--muted); }
 .etat.ok { color: var(--ok); }
 .etat.manque { color: var(--warn); }
-button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, .apercu:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vide { color: var(--muted); text-align: center; padding: 30px 0; }
 @media (prefers-reduced-motion: no-preference) { article.carte { transition: border-color .15s; } }
 </style>
@@ -100,17 +130,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
       <span class="avancement" id="avancement">Chargement du tri…</span>
     </div>
     <div class="filtres" id="filtres" role="group" aria-label="Filtrer les cartes"></div>
+    <details class="epics" id="epics-bloc" hidden>
+      <summary id="epics-resume">Epic : toutes</summary>
+      <div class="filtres" id="epics" role="group" aria-label="Garder une ou plusieurs epics"></div>
+    </details>
     <div class="actions">
       <button class="primaire" id="tout" type="button">Tout accepter</button>
-      <span class="note" id="note">Le tri proposé (pointillés) s'enregistre carte par carte, ou d'un coup avec « Tout accepter ». Rien ne part chez le client.</span>
+      <details class="aide">
+        <summary>Que fait chaque bouton ?</summary>
+        <p class="note" id="note">Chaque carte arrive avec la sortie jugée la plus probable (pointillés). « Accepter la proposition » l'enregistre carte par carte, avec la réponse proposée pour « Je tranche » ; « Tout accepter » le fait pour toutes les cartes non triées ; « Confirmer toute la section » confirme d'un coup ce que le Studio tranche déjà. Rien ne part chez le client.</p>
+        <ul class="legende" id="legende">
+          <li><b>Client</b> : la question part dans le questionnaire du client.</li>
+          <li><b>Séance</b> : tu la gardes pour une réunion : en interne avec l'équipe tech, sans le client, ou affinage, 3 amigos, COPIL, autre.</li>
+          <li><b>Je tranche</b> : tu écris la réponse (pour un conflit, tu dis quelle valeur vaut) et le Studio la note.</li>
+          <li><b>Confirmer la décision tranchée</b> : le Studio a déjà la réponse ; la question est fermée dans le Studio, avec cette décision pour réponse.</li>
+          <li><b>Sans objet : clôturer la question</b> : elle n'a plus lieu d'être ; elle est fermée dans le Studio et n'apparaît plus parmi les questions ouvertes. Rien n'est effacé.</li>
+        </ul>
+      </details>
     </div>
-    <ul class="legende" id="legende">
-      <li><b>Client</b> : la question part dans le questionnaire du client.</li>
-      <li><b>Séance</b> : tu la gardes pour une réunion (affinage, 3 amigos, COPIL ou autre).</li>
-      <li><b>Je tranche</b> : tu écris la réponse (pour un conflit, tu dis quelle valeur vaut) et le Studio la note.</li>
-      <li><b>Confirmer la décision tranchée</b> : le Studio a déjà la réponse ; la question est fermée dans le Studio, avec cette décision pour réponse.</li>
-      <li><b>Sans objet : clôturer la question</b> : elle n'a plus lieu d'être ; elle est fermée dans le Studio et n'apparaît plus parmi les questions ouvertes. Rien n'est effacé.</li>
-    </ul>
     <div class="alerte" id="alerte" hidden></div>
   </div>
 </header>
@@ -126,8 +163,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   const SORTIES = ['client', 'seance', 'pm', 'confirmee', 'sans_objet'];
   function refDeja(c) { return c.deja && c.deja.tranchee && c.deja.ref ? c.deja.ref : ''; }
   function refLisible(ref) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ref || '');
-    return m ? 'la décision du ' + m[3] + '/' + m[2] + '/' + m[1] : ref;
+    // PM, 2026-12-03: no Studio code nor date in what the card says; the detail keeps the reference.
+    return 'la décision déjà prise';
   }
   // The former output « ecartee » (stored before 2026-12-02) is read as one of the two that replace it.
   function lue(c, r) {
@@ -151,10 +188,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     }
     return '';
   }
-  const SEANCES = [['affinage', 'Affinage'], ['3 amigos', '3 amigos'], ['copil', 'COPIL'], ['autre', 'Autre']];
+  const SEANCES = [['tech', 'Équipe tech (interne)'], ['affinage', 'Affinage'], ['3 amigos', '3 amigos'], ['copil', 'COPIL'], ['autre', 'Autre']];
   const tri = {};            // id -> stored row (from the page's database)
   const pending = {};        // id -> local edits not yet written
   let db = null, filtre = 'tout', charge = false;
+  const epicsGardees = new Set();      // the epics kept by the PM (none chosen = all of them)
+  // PM, 2026-12-03: a card being worked on stays under the current filter (« Je tranche » then the answer) until the
+  // filter is clicked again.
+  const enCours = new Set();
 
   const $ = (s, r) => (r || document).querySelector(s);
   function el(tag, props, kids) {
@@ -168,13 +209,39 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     for (const x of kids || []) if (x) e.append(x);
     return e;
   }
+  // The page's own rule, kept as the fallback when the model proposed nothing valid for a card (PM, 2026-12-03, Q14).
   function propose(c) {
     return c.deja && c.deja.tranchee && !c.deja.partielle && c.deja.ref ? 'confirmee' : 'client';
   }
-  function ligne(c) {      // the row as it stands: stored, edited, or proposed
-    return lue(c, Object.assign({}, tri[c.id] || { sortie: propose(c) }, pending[c.id] || {}));
+  // What is proposed for a card: the model's output (with the session, or the answer for « Je tranche »), else the rule.
+  function proposition(c) {
+    const p = c.propose;
+    if (p && p.sortie && !(p.sortie === 'confirmee' && !refDeja(c))) return p;
+    return { sortie: propose(c) };
   }
-  function stocke(c) { return !!tri[c.id] || !!pending[c.id]; }
+  // The proposed answer, written only when the PM accepts it: the model's, else the Studio's own proposal of the question.
+  function reponseProposee(c) {
+    const p = proposition(c);
+    return ((p.sortie === 'pm' && p.reponse) || (c.type !== 'conflit' && c.proposition) || '').trim();
+  }
+  function ligne(c) {      // the row as it stands: stored, edited, or proposed (the proposed answer is not part of it)
+    const p = proposition(c), base = { sortie: p.sortie };
+    if (p.sortie === 'seance' && p.seance) base.seance = p.seance;
+    return lue(c, Object.assign(base, tri[c.id] || {}, pending[c.id] || {}));
+  }
+  function accepter(c) {   // the whole proposal, answer included
+    const p = proposition(c), x = { sortie: p.sortie };
+    if (p.sortie === 'seance' && p.seance) x.seance = p.seance;
+    if (p.sortie === 'pm' && p.reponse) x.reponse = p.reponse;
+    return x;
+  }
+  function stocke(c) { return !!(tri[c.id] && tri[c.id].sortie) || !!(pending[c.id] && pending[c.id].sortie); }
+  function fusion(id) { return Object.assign({}, tri[id] || {}, pending[id] || {}); }
+  function sansReponse(r) {      // the note is newer than Claude's answer (or has none)
+    const note = (r.note || '').trim(), ret = r.retour;
+    if (!note) return false;
+    return !(ret && (ret.texte || ret.question) && String(ret.maj || '') >= String(r.note_maj || ''));
+  }
   function manque(c, r) {
     if (r.sortie === 'seance' && !r.seance) return 'choisis la séance';
     if (r.sortie === 'seance' && r.seance === 'autre' && !(r.seance_libelle || '').trim()) return 'nomme la séance';
@@ -194,11 +261,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
       do {
         encore[id] = false;
         const c0 = C.find(x => x.id === id);
-        const r = lue(c0, Object.assign({}, tri[id] || {}, pending[id] || {}));
-        const propre = { sortie: r.sortie, maj: new Date().toISOString() };
-        if (r.sortie === 'seance') { propre.seance = r.seance || ''; if (r.seance === 'autre') propre.seance_libelle = (r.seance_libelle || '').trim(); }
-        if (r.sortie === 'pm') { propre.reponse = (r.reponse || '').trim(); if (r.choix) propre.choix = r.choix; }
-        if (r.sortie === 'confirmee' && r.choix) propre.choix = r.choix;
+        const fus = fusion(id);
+        const propre = {};
+        // every other field of the row is kept (a note, a wording, Claude's answer...): only the sort's own fields are rebuilt
+        for (const k in fus) if (!['sortie', 'seance', 'seance_libelle', 'reponse', 'choix', 'maj', 'ancienne'].includes(k)) propre[k] = fus[k];
+        propre.maj = new Date().toISOString();
+        if (fus.sortie) {
+          const r = lue(c0, fus);
+          propre.sortie = r.sortie;
+          if (r.sortie === 'seance') { propre.seance = r.seance || ''; if (r.seance === 'autre') propre.seance_libelle = (r.seance_libelle || '').trim(); }
+          if (r.sortie === 'pm') { propre.reponse = (r.reponse || '').trim(); if (r.choix) propre.choix = r.choix; }
+          if (r.sortie === 'confirmee' && r.choix) propre.choix = r.choix;
+        }
         await db.doc('tri/' + id).set(propre);
         tri[id] = propre;
         if (!encore[id]) delete pending[id];
@@ -212,6 +286,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   const minuteurs = {};
   function plusTard(id) { clearTimeout(minuteurs[id]); minuteurs[id] = setTimeout(() => ecrire(id), 800); }
   function changer(id, patch, tout_de_suite) {
+    enCours.add(id);
     pending[id] = Object.assign({}, pending[id] || {}, patch);
     majCarte(id); compter();
     tout_de_suite ? ecrire(id) : plusTard(id);
@@ -221,30 +296,81 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
   function bouton(v, label, presse, onclick, cls) {
     return el('button', { type: 'button', class: cls || 'sortie', 'data-v': v, 'aria-pressed': presse ? 'true' : 'false', text: label, onclick });
   }
+  function libelleEpic(k) { return k ? k + (D.epics[k] ? ' · ' + D.epics[k] : '') : 'Sans epic'; }
   function carte(c) {
     const a = el('article', { class: 'carte', id: 'c-' + c.id });
     a.append(el('div', { class: 'ligne1' }, [
       el('span', { class: 'genre', text: c.type === 'conflit' ? 'Conflit' : 'Question ouverte' }),
+      el('span', { class: 'epic-tag', text: libelleEpic(c.epic || '') }),
       el('h3', { text: c.titre }),
-      el('span', { class: 'code', text: c.id }),
     ]));
-    if (c.question) a.append(el('p', { class: 'q', text: c.question }));
-    if (c.proposition) a.append(el('p', { class: 'prop' }, [el('b', { text: c.type === 'conflit' ? 'Valeur récente : ' : 'Proposition : ' }), document.createTextNode(c.proposition)]));
-    if (c.destinataire === 'inconnu') a.append(el('p', { class: 'note', text: "Aucun destinataire écrit dans le Studio : à toi de dire si elle va au client." }));
+    const ap = c.apercu || {};
+    const bloc = el('div', { class: 'apercu' });
+    bloc.addEventListener('click', ev => { if (!ev.target.closest('button, a, summary, input, textarea')) basculer(c.id); });
+    bloc.append(el('p', { class: 'q', text: ap.decider || c.titre }));
+    if (c.type === 'conflit') {
+      if (ap.avant) bloc.append(el('p', { class: 'avmt' }, [el('b', { text: 'Avant : ' }), document.createTextNode(ap.avant)]));
+      if (ap.maintenant) bloc.append(el('p', { class: 'avmt' }, [el('b', { text: 'Maintenant : ' }), document.createTextNode(ap.maintenant)]));
+    } else if ((c.proposition || '').trim()) {
+      // the proposal stays on the card, whole: « Je tranche » then « Valider la proposition » makes it the answer
+      bloc.append(el('p', { class: 'avmt' }, [el('b', { text: 'Proposition : ' }), document.createTextNode(c.proposition)]));
+    }
+    bloc.append(el('p', { class: 'prop-modele', hidden: '' }));
+    if (c.destinataire === 'inconnu') bloc.append(el('p', { class: 'note', text: "Aucun destinataire écrit dans le Studio : à toi de dire si elle va au client." }));
     if (c.deja && c.deja.tranchee) {
-      const t = (c.deja.partielle ? 'En partie tranchée' : 'Déjà tranchée') + (c.deja.ref ? ' (' + c.deja.ref + ')' : '') + ' : ' + c.deja.motif;
-      a.append(el('div', { class: 'deja' + (c.deja.partielle ? ' partielle' : ''), text: t }));
+      bloc.append(el('div', { class: 'deja' + (c.deja.partielle ? ' partielle' : ''), text: (c.deja.partielle ? 'En partie tranché : ' : 'Déjà tranché : ') + (ap.deja || '') }));
     }
-    if (c.doublons && c.doublons.length) {
-      const ul = el('ul');
-      c.doublons.forEach(d => ul.append(el('li', { text: d.titre + ' (' + d.id + ')' })));
-      a.append(el('details', { class: 'meme' }, [el('summary', { text: 'Même sujet : ' + c.doublons.length + (c.doublons.length > 1 ? ' autres, triées avec elle' : ' autre, triée avec elle') }), ul]));
-    }
+    if (c.doublons && c.doublons.length) bloc.append(el('p', { class: 'meme', text: 'Même sujet : ' + c.doublons.length + (c.doublons.length > 1 ? ' autres, triées avec elle (voir le détail)' : ' autre, triée avec elle (voir le détail)') }));
+    a.append(bloc);
+    a.append(el('div', { class: 'formule', hidden: '' }));
+    const plein = el('div', { class: 'plein', id: 'plein-' + c.id, hidden: '' });
+    (c.detail || []).forEach(sec => plein.append(el('div', {}, [el('h4', { text: sec.titre }), el('p', { text: sec.texte })])));
+    plein.append(el('div', {}, [el('h4', { text: 'Repère dans le Studio' }), el('p', { text: c.id })]));
+    a.append(el('button', { type: 'button', class: 'voir', 'aria-expanded': 'false', 'aria-controls': 'plein-' + c.id, text: 'Voir le détail', onclick: () => basculer(c.id) }));
+    a.append(plein);
     a.append(el('div', { class: 'sorties', role: 'group', 'aria-label': 'Sortie' }));
+    a.append(el('button', { type: 'button', class: 'petit accepter', hidden: '', text: 'Accepter la proposition', onclick: () => changer(c.id, accepter(c), true) }));
     a.append(el('div', { class: 'detail' }));
+    const nb = el('div', { class: 'noteblock' });
+    const nt = el('textarea', { class: 'note-pm', id: 'note-' + c.id, rows: '1', maxlength: '1000', 'aria-label': 'Une question, une précision, une reformulation ?', placeholder: 'Une question, une précision, une reformulation ?' });
+    nt.addEventListener('input', () => changer(c.id, { note: nt.value, note_maj: new Date().toISOString() }));
+    nt.addEventListener('blur', () => { if (pending[c.id]) ecrire(c.id); });
+    nb.append(nt, el('div', { class: 'retour', hidden: '' }), el('p', { class: 'note attente', hidden: '' }));
+    a.append(nb);
     a.append(el('p', { class: 'effet' }));
     a.append(el('div', { class: 'etat' }));
     return a;
+  }
+  function basculer(id) {
+    const a = document.getElementById('c-' + id), p = document.getElementById('plein-' + id), b = $('.voir', a);
+    const ouvert = p.hasAttribute('hidden');
+    if (ouvert) p.removeAttribute('hidden'); else p.setAttribute('hidden', '');
+    b.setAttribute('aria-expanded', ouvert ? 'true' : 'false');
+    b.textContent = ouvert ? 'Masquer le détail' : 'Voir le détail';
+  }
+  function majNote(c, a) {
+    const f = fusion(c.id), id = c.id;
+    const nt = $('.note-pm', a);
+    if (document.activeElement !== nt && nt.value !== (f.note || '')) nt.value = f.note || '';
+    const ret = $('.retour', a), att = $('.attente', a), fm = $('.formule', a);
+    ret.replaceChildren();
+    const repondu = f.retour && (f.retour.texte || f.retour.question) && !sansReponse(f);
+    if (repondu) {
+      if (f.retour.texte) ret.append(el('span', { text: 'Réponse de Claude : ' + f.retour.texte }));
+      if (f.retour.question) {
+        ret.append(el('span', { text: 'Question reformulée : ' + f.retour.question }));
+        if (f.formulation !== f.retour.question) ret.append(el('button', { type: 'button', class: 'petit', text: 'Prendre cette formulation', onclick: () => changer(id, { formulation: f.retour.question }, true) }));
+      }
+      ret.removeAttribute('hidden');
+    } else ret.setAttribute('hidden', '');
+    if (sansReponse(f)) { att.textContent = "Claude n'a pas encore répondu à ta note : dis-le-lui dans la conversation."; att.removeAttribute('hidden'); }
+    else att.setAttribute('hidden', '');
+    fm.replaceChildren();
+    if (f.formulation) {
+      fm.append(el('span', { text: 'Question qui ira au client : ' + f.formulation }));
+      fm.append(el('button', { type: 'button', class: 'petit', text: 'Reprendre la question du Studio', onclick: () => changer(id, { formulation: '' }, true) }));
+      fm.removeAttribute('hidden');
+    } else fm.setAttribute('hidden', '');
   }
   function majCarte(id) {
     const c = C.find(x => x.id === id), a = document.getElementById('c-' + id);
@@ -252,9 +378,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     const r = ligne(c), st = stocke(c);
     a.dataset.sortie = r.sortie;
     a.classList.toggle('propose', !st);
+    majNote(c, a);
+    const pm = $('.prop-modele', a), ac = $('.accepter', a), rp = proposition(c);
+    const reponse = (rp.sortie === 'pm' && rp.reponse) || '';
+    if (reponse && !(r.reponse || '').trim() && r.sortie === 'pm') {
+      pm.replaceChildren(el('b', { text: 'Réponse proposée : ' }), document.createTextNode(reponse));
+      pm.removeAttribute('hidden');
+    } else pm.setAttribute('hidden', '');
+    if (st) ac.setAttribute('hidden', ''); else ac.removeAttribute('hidden');
     const s = $('.sorties', a); s.replaceChildren();
     for (const v of SORTIES) {
-      const b = bouton(v, LIB[v], r.sortie === v, () => changer(id, { sortie: v }, v !== 'pm'));
+      // the button of the proposed output, on a card not yet sorted, accepts the whole proposal (answer or session included)
+      const b = bouton(v, LIB[v], r.sortie === v, () => (!stocke(c) && v === rp.sortie) ? changer(id, accepter(c), true) : changer(id, { sortie: v }, v !== 'pm'));
       if (v === 'confirmee' && !refDeja(c)) { b.disabled = true; b.title = "Le Studio ne cite aucune décision pour cette question."; }
       s.append(b);
     }
@@ -286,6 +421,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
           ch.append(bouton('garder', "L'ancienne reste", r.choix === 'garder', () => changer(id, { choix: 'garder' }, true)));
           d.append(ch);
         }
+        const prop = reponseProposee(c);
+        if (c.type === 'question' && prop) {
+          // PM, 2026-12-03: a proposal must be one click away from being the answer.
+          const pr = el('div', { class: 'sous choix', role: 'group', 'aria-label': 'Proposition' });
+          pr.append(bouton('proposition', 'Valider la proposition', (r.reponse || '').trim() === prop, () => {
+            changer(id, { reponse: prop }, true);
+            const t = document.getElementById('rep-' + id); if (t) t.value = prop;
+          }));
+          d.append(pr);
+        }
         const ta = el('textarea', { class: 'reponse', id: 'rep-' + id, placeholder: c.type === 'conflit' ? 'Ta raison, si tu veux la garder (facultatif)' : 'Ta réponse, telle qu\'elle sera notée sous la question', 'aria-label': 'Ta réponse' });
         ta.value = r.reponse || '';
         ta.addEventListener('input', () => changer(id, { reponse: ta.value }));
@@ -293,62 +438,129 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
         d.append(ta);
       }
     } else {
+      const ta = d.querySelector('textarea.reponse');
+      if (ta && document.activeElement !== ta && ta.value !== (r.reponse || '')) ta.value = r.reponse || '';
       d.querySelectorAll('.sous > button').forEach(b => {
         const v = b.dataset.v;
-        b.setAttribute('aria-pressed', (r.sortie === 'seance' ? r.seance === v : r.choix === v) ? 'true' : 'false');
+        b.setAttribute('aria-pressed', (v === 'proposition' ? (r.reponse || '').trim() === reponseProposee(c)
+          : r.sortie === 'seance' ? r.seance === v : r.choix === v) ? 'true' : 'false');
       });
     }
     const ef = $('.effet', a); if (ef) ef.textContent = effet(c, r);
-    const e = $('.etat', a), m = manque(c, r);
-    e.className = 'etat' + (m ? ' manque' : st && tri[id] && !pending[id] ? ' ok' : '');
+    const e = $('.etat', a), m = st ? manque(c, r) : '';      // a proposal not yet accepted is not « to complete »
+    e.className = 'etat' + (m ? ' manque' : st && tri[id] && tri[id].sortie && !pending[id] ? ' ok' : '');
     e.textContent = m ? 'À compléter : ' + m + '.' : !st ? 'Proposé, pas encore enregistré.' : pending[id] ? 'Enregistrement…' : 'Enregistré.';
-    if (filtre !== 'tout') a.hidden = !visible(c);
+    a.hidden = !visible(c);
   }
+  function dansEpics(c) { return !epicsGardees.size || epicsGardees.has(c.epic || ''); }
   function visible(c) {
-    if (filtre === 'tout') return true;
+    if (!dansEpics(c)) return false;
+    if (filtre === 'tout' || enCours.has(c.id)) return true;
     if (filtre === 'atrier') return !stocke(c);
     return stocke(c) && ligne(c).sortie === filtre;
   }
+  // The four sections, by effort (PM, 2026-12-03, Q12): what the Studio already settles, what it settles in part, the open
+  // conflicts (none on a page made after Q13), the questions it has no answer for. A card keeps its section whatever its sort.
+  const RANGS = [
+    ['tranchees', 'Déjà tranchées par le Studio', 'Le Studio a déjà la réponse : confirme-les d\'un coup, puis change celles qui ne te vont pas.'],
+    ['partielles', 'En partie tranchées', 'Le Studio répond à une partie de la question : lis ce qui reste à décider.'],
+    ['conflits', 'Conflits ouverts', 'À décider dans l\'onglet Conflits de Mon Studio.'],
+    ['sans', 'Sans réponse dans le Studio', 'Rien n\'est tranché : la question reste à décider ou à poser.'],
+  ];
+  function rangDe(c) {
+    if (c.type === 'conflit') return 'conflits';
+    if (c.deja && c.deja.tranchee) return c.deja.partielle ? 'partielles' : 'tranchees';
+    return 'sans';
+  }
+  const pluriel = (n, un, plusieurs) => n + ' ' + (n < 2 ? un : plusieurs);
+  function appliquer() {
+    C.forEach(c => { const a = document.getElementById('c-' + c.id); if (a) a.hidden = !visible(c); });
+    document.querySelectorAll('section.rang').forEach(s => { s.hidden = !s.querySelector('article.carte:not([hidden])'); });
+  }
   function compter() {
-    const n = { tout: C.length, atrier: 0, client: 0, seance: 0, pm: 0, confirmee: 0, sans_objet: 0 };
+    const base = C.filter(dansEpics);
+    const n = { tout: base.length, atrier: 0, client: 0, seance: 0, pm: 0, confirmee: 0, sans_objet: 0 };
     let incomplets = 0;
-    for (const c of C) {
-      if (!stocke(c)) { n.atrier++; continue; }
+    const sec = {};
+    for (const [k] of RANGS) sec[k] = { total: 0, tries: 0, confirmables: 0 };
+    for (const c of base) {
+      const g = sec[rangDe(c)]; g.total++;
+      if (!stocke(c)) { n.atrier++; if (refDeja(c)) g.confirmables++; continue; }
+      g.tries++;
       const r = ligne(c); n[r.sortie]++;
       if (manque(c, r)) incomplets++;
     }
     const f = $('#filtres'); f.replaceChildren();
     [['tout', 'Toutes'], ['atrier', 'À trier'], ['client', 'Client'], ['seance', 'Séance'], ['pm', 'Je tranche'], ['confirmee', 'Confirmée'], ['sans_objet', 'Sans objet']]
       .forEach(([v, l]) => f.append(el('button', { type: 'button', class: 'filtre', 'aria-pressed': filtre === v ? 'true' : 'false', text: l + ' · ' + n[v],
-        onclick: () => { filtre = v; compter(); C.forEach(c => { const a = document.getElementById('c-' + c.id); if (a) a.hidden = !visible(c); }); } })));
-    const tries = C.length - n.atrier;
-    $('#avancement').textContent = charge ? tries + ' triées sur ' + C.length + (incomplets ? ' · ' + incomplets + ' à compléter' : '') : 'Chargement du tri…';
-    $('#tout').disabled = !db || !charge || n.atrier === 0;
+        onclick: () => { filtre = v; enCours.clear(); compter(); appliquer(); } })));
+    const tries = base.length - n.atrier;
+    $('#avancement').textContent = charge ? tries + ' triées sur ' + base.length + (epicsGardees.size ? ' (epics choisies)' : '') + (incomplets ? ' · ' + incomplets + ' à compléter' : '') : 'Chargement du tri…';
+    const tout = $('#tout');
+    tout.disabled = !db || !charge || n.atrier === 0;
+    if (!tout.dataset.occupe) tout.textContent = epicsGardees.size ? 'Tout accepter (epics choisies)' : 'Tout accepter';
+    for (const [k] of RANGS) {
+      const s = document.getElementById('rang-' + k); if (!s) continue;
+      $('.n', s).textContent = pluriel(sec[k].total, 'question', 'questions') + ' · ' + sec[k].tries + ' ' + (sec[k].tries < 2 ? 'triée' : 'triées');
+      const b = $('.bulk', s);
+      if (b) { b.disabled = !db || !charge || sec[k].confirmables === 0; b.textContent = 'Confirmer toute la section' + (sec[k].confirmables ? ' (' + sec[k].confirmables + ')' : ''); }
+    }
+    majFiltreEpics();
+    appliquer();
+  }
+  function majFiltreEpics() {
+    const cles = [...new Set(C.map(c => c.epic || ''))].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y));
+    const bloc = $('#epics-bloc');
+    if (cles.length < 2) { bloc.hidden = true; return; }
+    bloc.hidden = false;
+    const f = $('#epics'); f.replaceChildren();
+    f.append(el('button', { type: 'button', class: 'filtre', 'aria-pressed': epicsGardees.size ? 'false' : 'true', text: 'Toutes les epics',
+      onclick: () => { epicsGardees.clear(); compter(); appliquer(); } }));
+    for (const k of cles) {
+      f.append(el('button', { type: 'button', class: 'filtre', 'aria-pressed': epicsGardees.has(k) ? 'true' : 'false', 'data-epic': k,
+        text: libelleEpic(k) + ' · ' + C.filter(c => (c.epic || '') === k).length,
+        onclick: () => { if (epicsGardees.has(k)) epicsGardees.delete(k); else epicsGardees.add(k); compter(); appliquer(); } }));
+    }
+    $('#epics-resume').textContent = !epicsGardees.size ? 'Epic : toutes' : epicsGardees.size === 1 ? 'Epic : ' + libelleEpic([...epicsGardees][0]) : 'Epics : ' + epicsGardees.size + ' choisies';
   }
   function montrerAlerte(t) { const a = $('#alerte'); a.textContent = t; a.hidden = !t; }
 
   function construire() {
     const liste = $('#liste');
     if (!C.length) { liste.append(el('p', { class: 'vide', text: 'Aucune question à trier.' })); return; }
-    const groupes = new Map();
-    for (const c of C) { const k = c.epic || ''; if (!groupes.has(k)) groupes.set(k, []); groupes.get(k).push(c); }
-    const cles = [...groupes.keys()].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y));
-    for (const k of cles) {
-      const g = groupes.get(k);
-      const titre = k ? k + (D.epics[k] ? ' · ' + D.epics[k] : '') : 'Sans epic';
-      const s = el('section', { class: 'epic' }, [el('h2', {}, [document.createTextNode(titre), el('span', { class: 'n', text: g.length + (g.length > 1 ? ' questions' : ' question') })])]);
+    for (const [k, titre, sous] of RANGS) {
+      // by epic inside a section (no epic last), so the cards of one epic sit together
+      const g = C.filter(c => rangDe(c) === k).sort((x, y) => ((x.epic || '') === '') - ((y.epic || '') === '') || (x.epic || '').localeCompare(y.epic || ''));
+      if (!g.length) continue;
+      const tete = el('h2', {}, [document.createTextNode(titre), el('span', { class: 'n' })]);
+      if (k === 'tranchees') {
+        tete.append(el('button', { type: 'button', class: 'petit bulk', text: 'Confirmer toute la section', onclick: () => confirmerSection(k) }));
+      }
+      const s = el('section', { class: 'rang', id: 'rang-' + k }, [el('header', {}, [tete, el('p', { class: 'sous-titre', text: sous })])]);
       g.forEach(c => s.append(carte(c)));
       liste.append(s);
     }
     C.forEach(c => majCarte(c.id));
+    compter(); appliquer();
+  }
+  // « Confirmer toute la section »: « Confirmer la décision tranchée » for each card of the section not yet sorted (under the
+  // epic filter) whose decision the Studio cites; every card can still be changed afterwards.
+  async function confirmerSection(k) {
+    const b = $('#rang-' + k + ' .bulk'); b.disabled = true;
+    const a_faire = C.filter(c => rangDe(c) === k && dansEpics(c) && !stocke(c) && refDeja(c));
+    a_faire.forEach(c => { pending[c.id] = Object.assign({}, pending[c.id] || {}, { sortie: 'confirmee' }); });
+    a_faire.forEach(c => majCarte(c.id)); compter();
+    let i = 0;
+    async function suivante() { while (i < a_faire.length) await ecrire(a_faire[i++].id); }
+    await Promise.all(Array.from({ length: 6 }, suivante));
     compter();
   }
 
   $('#tout').addEventListener('click', async () => {
-    const b = $('#tout'); b.disabled = true;
-    const a_faire = C.filter(c => !stocke(c));
+    const b = $('#tout'); b.disabled = true; b.dataset.occupe = '1';
+    const a_faire = C.filter(c => dansEpics(c) && !stocke(c));      // under the epic filter: « Tout accepter » never goes beyond what is kept
     let k = 0, i = 0;
-    a_faire.forEach(c => { pending[c.id] = { sortie: propose(c) }; });
+    a_faire.forEach(c => { pending[c.id] = Object.assign({}, pending[c.id] || {}, accepter(c)); });
     compter();
     // different cards are different documents: six writes in flight, one per card
     async function suivante() {
@@ -359,7 +571,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
       }
     }
     await Promise.all(Array.from({ length: 6 }, suivante));
-    b.textContent = 'Tout accepter';
+    delete b.dataset.occupe;
     compter();
   });
 
@@ -374,7 +586,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
     const minuteur = setTimeout(() => montrerAlerte("Le tri enregistré ne répond pas encore : attends un instant avant de trier."), 10000);
     db.collection('tri').onSnapshot(snap => {
       for (const k of Object.keys(tri)) delete tri[k];      // the whole stored sort, a deleted row included
-      for (const d of snap.docs) { const x = d.data(); if (x && x.sortie) tri[d.id] = x; }
+      for (const d of snap.docs) { const x = d.data(); if (x && (x.sortie || x.note || x.retour || x.formulation)) tri[d.id] = x; }
       if (!snap.metadata.fromCache) { clearTimeout(minuteur); montrerAlerte(''); }
       charge = true;
       C.forEach(c => majCarte(c.id)); compter();

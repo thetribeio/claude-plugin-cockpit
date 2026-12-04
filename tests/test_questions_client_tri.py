@@ -20,7 +20,7 @@ QUESTIONNAIRE = '2026-12-02'
 class Tri(T.Base):
     def setUp(self):
         super().setUp()
-        r = self.releve()
+        r = self.releve(True)      # a list made before Q13, conflicts included: `inscrire` still reads it
         d = pathlib.Path(self.studio) / qc.DOSSIER / 'tri'
         d.mkdir(parents=True)
         (d / f'{QUESTIONNAIRE}.candidates.json').write_text(
@@ -70,6 +70,11 @@ class LesSorties(Tri):
         maj = next(e for e in qc.conflits.entrees(self.texte(), 'p') if e['code'] == 'QO-007')['majs'][-1]['texte']
         self.assertIsNone(qc.tranchee_sans_modele({'id': 'QO-007', 'type': 'question', 'majs': [maj], 'date': '2026-10-14'}, []))
 
+    def test_a_question_kept_for_the_tech_team_stays_internal(self):
+        self.inscrire([{'id': 'QO-007', 'data': {'sortie': 'seance', 'seance': 'tech'}}])
+        self.assertIn('gardée pour la séance équipe tech (interne).', self.texte())
+        self.assertFalse([q for q in self.fichier()['questions'] if q.get('sortie') == 'client'])
+
     def test_a_question_settled_by_the_pm_is_seen_as_settled_even_when_the_answer_says_to_confirm(self):
         self.inscrire({'QO-008': {'sortie': 'pm', 'reponse': 'oui, une heure, à confirmer avec le client'}})
         self.assertIn('tranchée. oui, une heure, à confirmer avec le client', self.texte())
@@ -98,7 +103,7 @@ class LesSorties(Tri):
         self.assertEqual(len(self.fichier()['questions']), 1)       # merged by id, never duplicated
 
     def test_a_question_sent_to_the_client_puts_its_conflict_duplicates_on_wait(self):
-        r = self.releve()
+        r = self.releve(True)
         self.assertEqual([d['id'] for d in self.une('QO-002', r)['doublons']], ['C1'])
         # C1 already waits: remove that line to see it written again
         chemin = registre.chemin_du_studio(self.studio)
@@ -230,7 +235,7 @@ class UnNumeroPorteDeuxFois(Tri):
         with self.questions.open('a', encoding='utf-8') as f:
             f.write("\n## QO-004 : Durée de rétention des mesures : 🟠 Ouverte\n\n"
                     "- **Question** : combien de temps garder les mesures ?\n- **Ajouté le** : 2026-10-20\n")
-        r = self.releve()
+        r = self.releve(True)      # a list made before Q13, conflicts included: `inscrire` still reads it
         d = pathlib.Path(self.studio) / qc.DOSSIER / 'tri'
         (d / f'{QUESTIONNAIRE}.candidates.json').write_text(
             json.dumps({'questionnaire': QUESTIONNAIRE, 'date': QUESTIONNAIRE, 'candidates': r['candidates']}), encoding='utf-8')
@@ -252,7 +257,7 @@ class UnNumeroPorteDeuxFois(Tri):
 
 class UnConflitTrancheDepuis(Tri):
     def test_a_conflict_settled_since_the_list_was_made_does_not_wait_for_the_client(self):
-        cid = next(c['id'] for c in self.releve()['candidates'] if c['type'] == 'conflit')
+        cid = next(c['id'] for c in self.releve(True)['candidates'] if c['type'] == 'conflit')
         registre.changer_etat(registre.chemin_du_studio(self.studio), cid, 'remplacer', 'Camille', '2026-12-01')
         code, out = self.inscrire({cid: {'sortie': 'client'}})
         self.assertEqual(code, 0)
@@ -273,7 +278,7 @@ class LaPageDeTri(T.Base):
         if liste is not None:
             fichier = pathlib.Path(self.tmp.name) / 'liste.json'
             fichier.write_text(json.dumps({'candidates': liste}), encoding='utf-8')
-        n, garde = page_tri.generer(self.studio, sortie, fichier, QUESTIONNAIRE)
+        n, garde, _ = page_tri.generer(self.studio, sortie, fichier, QUESTIONNAIRE, sans_modele=True)
         html = sortie.read_text(encoding='utf-8')
         donnees = json.loads(html.split('<script id="donnees" type="application/json">')[1].split('</script>')[0])
         return n, garde, html, donnees
@@ -403,7 +408,7 @@ class LaPage(Tri):
                 c['deja_tranchee'] = dict(DEJA)
         f = pathlib.Path(self.tmp.name) / 'liste.json'
         f.write_text(json.dumps({'candidates': candidates}), encoding='utf-8')
-        page_tri.generer(self.studio, sortie, f, QUESTIONNAIRE)
+        page_tri.generer(self.studio, sortie, f, QUESTIONNAIRE, sans_modele=True)
         return sortie.read_text(encoding='utf-8')
 
     def setUp(self):

@@ -3,7 +3,7 @@ python3 -m unittest discover -s tests
 
 Adoption test of 2026-11-02: the switches (authorizations, direct answers) are set by `/cockpit:mon-studio` when the
 PM asks, through `install.py switch`, never by hand in cockpit.json; the rules a session gets are announced in the
-install plan, so the one go covers them; the publication hours become an optional rule. Fake HOME."""
+install plan, so the one go covers them. Fake HOME."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import contextlib
 import io
@@ -126,15 +126,6 @@ class Switches(unittest.TestCase):
         self.assertEqual(self.state()['decoupe_seuil_tokens'], 400000)
         self.assertEqual(self.run_main('switch', 'decoupe-seuil', '1000')[0], 2)
 
-    def test_optional_rule(self):
-        self.assertEqual(self.run_main('switch', 'regle', 'heures-publication', 'on')[0], 0)
-        self.assertEqual(self.state()['regles_optionnelles'], ['heures-publication'])
-        self.run_main('switch', 'regle', 'heures-publication', 'on')
-        self.assertEqual(self.state()['regles_optionnelles'], ['heures-publication'])   # once
-        self.run_main('switch', 'regle', 'heures-publication', 'off')
-        self.assertEqual(self.state()['regles_optionnelles'], [])
-        self.assertEqual(self.run_main('switch', 'regle', 'inconnue', 'on')[0], 2)
-
     def test_unknown_switch_lists_the_known_ones(self):
         code, out = self.run_main('switch', 'tout', 'on')
         self.assertEqual(code, 2)
@@ -145,11 +136,6 @@ class Switches(unittest.TestCase):
         self.assertEqual(self.run_main('switch', 'autorisations', 'on')[0], 3)
         self.assertFalse(self.i.STATE.exists())
 
-    def test_status_reports_the_new_switches(self):
-        self.run_main('switch', 'regle', 'heures-publication', 'on')
-        s = self.i.status()
-        self.assertEqual(s['reglesOptionnelles'], ['heures-publication'])
-
     def test_plan_announces_the_rules(self):
         self.i.APP_SESSIONS.mkdir(parents=True)
         (self.home / '.claude' / 'CLAUDE.md').write_text('@livrables.md\n')
@@ -158,7 +144,6 @@ class Switches(unittest.TestCase):
         self.assertIn('règles de travail au démarrage de chaque session : format-reponses', lines)
         self.assertIn('passation', lines)
         self.assertIn('déjà : livrables', lines)
-        self.assertIn('ne donnerait pas, sauf demande : heures-publication', lines)
         self.assertIn('session lourde', lines)
 
 

@@ -23,7 +23,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 HOOKS = json.loads((ROOT / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))['hooks']
 A_FOURNIR = ROOT / 'docs' / 'a-fournir.md'
 RULES = ('format-reponses.md', 'livrables.md', 'modele-effort.md', 'passation.md', 'sessions.md')
-OPTIONAL_RULES = ('heures-publication.md',)   # adoption test of 2026-11-02: given only when the PM asks
 
 
 def load(name, path):
@@ -169,8 +168,7 @@ class HooksAreSilentWithoutMonStudio(unittest.TestCase):
 
 
 class RulesHook(unittest.TestCase):
-    """With Mon Studio installed: the default rules, except those the PM's CLAUDE.md already imports; an optional rule
-    only when cockpit.json turns it on."""
+    """With Mon Studio installed: the default rules, except those the PM's CLAUDE.md already imports."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -196,12 +194,13 @@ class RulesHook(unittest.TestCase):
         for rule in RULES:
             title = (ROOT / 'regles' / rule).read_text(encoding='utf-8').splitlines()[0]
             self.assertIn(title, out)
-        self.assertNotIn('# Heures de publication', out)
 
-    def test_an_optional_rule_when_the_pm_turned_it_on(self):
-        (self.home / 'Mon Studio' / '.parc' / 'cockpit.json').write_text(json.dumps({'regles_optionnelles': ['heures-publication']}))
-        self.assertIn('# Heures de publication', self.run_rules())
-        self.assertNotIn('# Heures de publication', self.run_rules('@heures-publication.md\n'))   # imported: not twice
+    def test_an_old_optional_rules_key_in_cockpit_json_is_ignored(self):
+        (self.home / 'Mon Studio' / '.parc' / 'cockpit.json').write_text(json.dumps({'regles_' 'optionnelles': ['heures-' 'publication']}))   # a key of the old format
+        out = self.run_rules()
+        for rule in RULES:
+            self.assertIn((ROOT / 'regles' / rule).read_text(encoding='utf-8').splitlines()[0], out)
+        self.assertNotIn('Heures de ' 'publication', out)
 
     def test_a_rule_already_imported_is_not_given_twice(self):
         out = self.run_rules('# Moi\n\n@modeles-effort.md\n@foreman-pm/regles/sessions.md\n')

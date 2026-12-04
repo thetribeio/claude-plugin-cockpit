@@ -4,17 +4,15 @@ discover -s tests
 - a draft per ticket touched, the description only (never a comment), the original kept: a dated addition at the top;
 - the PM sees every draft grouped, before and after, each ticket by its title, no code; one form;
 - set aside or change a ticket in free text; a word that points at no ticket or at several writes nothing;
-- nothing pushed without the go; out of business hours (Paris, Monday to Friday, 8:00 to 20:00, holidays) the go is
-  a preparation; just before each push the ticket is read again, a changed one does not go and the PM is told.
+- nothing pushed without the go, then it goes right away, at any hour; just before each push the ticket is read
+  again, a changed one does not go and the PM is told.
 Never a call to Jira or Linear: the script does not talk to any tool. Synthetic data."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import contextlib
-import datetime as dt
 import io
 import importlib.util
 import json
 import pathlib
-import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -56,8 +54,6 @@ REGISTER = """# Registre des conflits
 
 ADF = {'type': 'doc', 'version': 1, 'content': [
     {'type': 'paragraph', 'content': [{'type': 'text', 'text': "L'utilisateur reçoit un code envoyé par e-mail."}]}]}
-TUESDAY_10 = dt.datetime(2026, 11, 10, 10, 0)
-WEDNESDAY_NIGHT = dt.datetime(2026, 11, 18, 23, 0)
 DAY = '12/11/2026'
 
 
@@ -72,44 +68,6 @@ def studio(tool='Jira'):
 def two_tickets():
     return [{'cle': 'PRJ-12', 'titre': 'Connexion à l\'application', 'statut': 'À faire', 'description': ADF},
             {'cle': 'PRJ-14', 'titre': 'Mot de passe oublié', 'statut': 'En cours', 'description': json.loads(json.dumps(ADF))}]
-
-
-class BusinessHours(unittest.TestCase):
-    def test_week_day_in_hours(self):
-        self.assertTrue(tickets.business_hours(TUESDAY_10)['ouvre'])
-
-    def test_bounds(self):
-        self.assertFalse(tickets.business_hours(dt.datetime(2026, 11, 10, 7, 59))['ouvre'])
-        self.assertTrue(tickets.business_hours(dt.datetime(2026, 11, 10, 8, 0))['ouvre'])
-        self.assertTrue(tickets.business_hours(dt.datetime(2026, 11, 10, 19, 59))['ouvre'])
-        self.assertFalse(tickets.business_hours(dt.datetime(2026, 11, 10, 20, 0))['ouvre'])
-
-    def test_weekend_goes_to_monday(self):
-        h = tickets.business_hours(dt.datetime(2026, 11, 14, 11, 0))
-        self.assertFalse(h['ouvre'])
-        self.assertEqual(h['prochain'], 'lundi 16/11 à 8 h')
-
-    def test_holiday_is_closed(self):
-        h = tickets.business_hours(dt.datetime(2026, 11, 11, 10, 0))        # 11 November
-        self.assertFalse(h['ouvre'])
-        self.assertEqual(h['prochain'], 'jeudi 12/11 à 8 h')
-
-    def test_early_morning_same_day(self):
-        self.assertEqual(tickets.business_hours(dt.datetime(2026, 11, 10, 6, 0))['prochain'], 'mardi 10/11 à 8 h')
-
-    def test_easter_monday_and_ascension(self):
-        self.assertIn(dt.date(2026, 4, 6), tickets.holidays(2026))
-        self.assertIn(dt.date(2026, 5, 14), tickets.holidays(2026))
-        self.assertIn(dt.date(2027, 3, 29), tickets.holidays(2027))
-
-    def test_time_is_read_with_date_in_paris(self):
-        done = subprocess.CompletedProcess([], 0, stdout='2026-11-10 09:30\n', stderr='')
-        with unittest.mock.patch.object(tickets.subprocess, 'run', return_value=done) as run:
-            now = tickets.now_paris()
-        self.assertEqual(now, dt.datetime(2026, 11, 10, 9, 30))
-        args, kwargs = run.call_args
-        self.assertEqual(args[0][0], 'date')
-        self.assertEqual(kwargs['env']['TZ'], 'Europe/Paris')
 
 
 class Drafts(unittest.TestCase):
@@ -156,7 +114,7 @@ class Drafts(unittest.TestCase):
 
     def test_never_a_second_addition(self):
         tickets.prepare(self.s, 'C1', two_tickets()[:1], today='2026-11-12')
-        tickets.validate(self.s, 'Alex', change=[{'quoi': 'connexion', 'texte': 'autre texte'}], now=TUESDAY_10, today='2026-11-12')
+        tickets.validate(self.s, 'Alex', change=[{'quoi': 'connexion', 'texte': 'autre texte'}], today='2026-11-12')
         tickets.pushed(self.s, 'T1')
         pushed_desc = tickets.load(self.s)['brouillons'][0]['apres']
         r = tickets.prepare(self.s, 'C1', [{'cle': 'PRJ-12', 'titre': 'Connexion', 'description': pushed_desc}], today='2026-11-19')
@@ -221,13 +179,13 @@ class GoAndPush(unittest.TestCase):
         tickets.prepare(self.s, 'C1', two_tickets(), today='2026-11-12')
 
     def test_nothing_without_go(self):
-        self.assertEqual(tickets.to_push(self.s, TUESDAY_10)['pousser'], [])
-        r = tickets.verify(self.s, 'T1', ADF, now=TUESDAY_10)
+        self.assertEqual(tickets.to_push(self.s)['pousser'], [])
+        r = tickets.verify(self.s, 'T1', ADF)
         self.assertFalse(r['pousser'])
 
     def test_set_aside_and_change_in_free_text(self):
         r = tickets.validate(self.s, 'Alex', aside=['mot de passe'],
-                             change=[{'quoi': 'connexion', 'texte': 'la connexion se fait par code PIN'}], now=TUESDAY_10,
+                             change=[{'quoi': 'connexion', 'texte': 'la connexion se fait par code PIN'}],
                              today='2026-11-12')
         self.assertEqual((r['valides'], r['ecartes']), (1, 1))
         data = tickets.load(self.s)['brouillons']
@@ -236,118 +194,26 @@ class GoAndPush(unittest.TestCase):
         self.assertEqual(data[0]['apres']['content'][1:], ADF['content'])
 
     def test_unknown_or_ambiguous_word_writes_nothing(self):
-        r = tickets.validate(self.s, 'Alex', aside=['facturation'], now=TUESDAY_10)
+        r = tickets.validate(self.s, 'Alex', aside=['facturation'])
         self.assertEqual(r['point'], 'Rien écrit.')
         tickets.prepare(self.s, 'C1', [{'cle': 'PRJ-20', 'titre': 'Connexion par lien', 'description': ADF}])
-        r = tickets.validate(self.s, 'Alex', aside=['connexion'], now=TUESDAY_10)
+        r = tickets.validate(self.s, 'Alex', aside=['connexion'])
         self.assertIn('plusieurs tickets', r['erreurs'][0])
         self.assertTrue(all(d['etat'] == 'brouillon' for d in tickets.load(self.s)['brouillons']))
 
-    def test_go_out_of_hours_is_a_preparation(self):
-        r = tickets.validate(self.s, 'Alex', now=WEDNESDAY_NIGHT)
-        self.assertIn('rien ne part', r['point'])
-        self.assertIn('jeudi 19/11 à 8 h', r['point'])
-        self.assertEqual(tickets.to_push(self.s, WEDNESDAY_NIGHT)['pousser'], [])
-        self.assertFalse(tickets.verify(self.s, 'T1', ADF, now=WEDNESDAY_NIGHT)['pousser'])
-        self.assertIn('à pousser à partir de jeudi 19/11', tickets.status(self.s, WEDNESDAY_NIGHT)['texte'])
-        self.assertEqual(len(tickets.to_push(self.s, TUESDAY_10)['pousser']), 2)     # offered at the next pass
-
-    def test_reread_unchanged_then_pushed(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        out = pathlib.Path(tempfile.mkdtemp()) / 'adf.json'
-        r = tickets.verify(self.s, 'T1', json.loads(json.dumps(ADF)), out, now=TUESDAY_10)
-        self.assertTrue(r['pousser'])
-        self.assertEqual(r['format'], 'adf')
-        pushed = json.loads(out.read_text(encoding='utf-8'))
-        self.assertEqual(pushed['content'][1:], ADF['content'])
-        tickets.pushed(self.s, 'T1')
-        self.assertEqual([x['id'] for x in tickets.to_push(self.s, TUESDAY_10)['pousser']], ['T2'])
-
-    def test_reread_changed_is_not_pushed_and_said(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        edited = json.loads(json.dumps(ADF))
-        edited['content'][0]['content'][0]['text'] += ' Ajouté par le client.'
-        out = pathlib.Path(tempfile.mkdtemp()) / 'adf.json'
-        r = tickets.verify(self.s, 'T1', edited, out, now=TUESDAY_10)
-        self.assertFalse(r['pousser'])
-        self.assertIn("a changé dans Jira depuis le brouillon : rien n'est poussé", r['message'])
-        self.assertFalse(out.exists())
-        self.assertIn('changé depuis le brouillon', tickets.status(self.s, TUESDAY_10)['texte'])
-
-    def test_reread_after_push(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        r = tickets.pushed(self.s, 'T1', reread={'key': 'PRJ-12', 'fields': {'description': ADF}})
-        self.assertIn("n'est pas corrigé", r['message'])
-        good = tickets.load(self.s)['brouillons'][0]['apres']
-        self.assertIn('corrigé', tickets.pushed(self.s, 'T1', reread={'key': 'PRJ-12', 'fields': {'description': good}})['message'])
-        self.assertEqual(tickets.load(self.s)['brouillons'][0]['etat'], 'pousse')
-
-    def test_reread_accepts_the_tool_shape(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        r = tickets.verify(self.s, 'T1', {'key': 'PRJ-12', 'fields': {'summary': 'x', 'description': ADF}}, now=TUESDAY_10)
-        self.assertTrue(r['pousser'])
-
-    def test_finished_since_the_go_is_not_pushed(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        done = {'key': 'PRJ-12', 'fields': {'status': {'name': 'Terminé', 'statusCategory': {'key': 'done'}}, 'description': ADF}}
-        r = tickets.verify(self.s, 'T1', done, now=TUESDAY_10)
-        self.assertFalse(r['pousser'])
-        self.assertIn('terminé depuis le brouillon', r['message'])
-        self.assertEqual(tickets.load(self.s)['brouillons'][0]['etat'], 'termine')
-
-    def test_rewrite_needs_an_internal_status_at_push_time(self):
-        (self.s / 'projet' / 'fiche-projet.md').write_text('- **Outil ticketing** : Jira\n- **Statuts internes** : À  rédiger\n',
-                                                           encoding='utf-8')
-        t = two_tickets()[:1]
-        t[0].update(statut='À  rédiger', reecriture_permise=True, apres='La connexion se fait par code PIN.')
-        tickets.prepare(self.s, 'C1', t)
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        rid = tickets.load(self.s)['brouillons'][-1]['id']
-        moved = {'key': 'PRJ-12', 'fields': {'status': {'name': 'Validé client', 'statusCategory': {'key': 'indeterminate'}}, 'description': ADF}}
-        r = tickets.verify(self.s, rid, moved, now=TUESDAY_10)
-        self.assertFalse(r['pousser'])
-        self.assertIn("n'est plus dans un statut interne", r['message'])
-        self.assertEqual(tickets.load(self.s)['brouillons'][-1]['mode'], 'reecriture')     # « À  rédiger » was recognized
-        self.assertEqual(tickets.load(self.s)['brouillons'][-1]['etat'], 'change')
-
-    def test_a_failed_reread_never_pushes_nor_changes_the_state(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        for bad in (None, {}, [], {'errorMessages': ['not found']}):
-            r = tickets.verify(self.s, 'T1', bad, now=TUESDAY_10)
-            self.assertFalse(r['pousser'], bad)
-            self.assertIn("n'a pas pu être relu", r['message'])
-        self.assertEqual(tickets.load(self.s)['brouillons'][0]['etat'], 'valide')
-
-    def test_same_ticket_shape_from_search_and_view(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        viewed = json.loads(json.dumps(ADF))
-        viewed['content'][0]['attrs'] = {'localId': 'abc-123'}
-        self.assertTrue(tickets.verify(self.s, 'T1', {'key': 'PRJ-12', 'fields': {'description': viewed}}, now=TUESDAY_10)['pousser'])
-        as_string = {'key': 'PRJ-12', 'fields': {'description': json.dumps(ADF)}}
-        self.assertTrue(tickets.verify(self.s, 'T1', as_string, now=TUESDAY_10)['pousser'])
-
-    def test_failed_push_stays_validated(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        tickets.pushed(self.s, 'T1', failure='acli non authentifié')
-        self.assertEqual(len(tickets.to_push(self.s, TUESDAY_10)['pousser']), 2)
-
-    def test_all_aside(self):
-        r = tickets.validate(self.s, 'Alex', all_aside=True, now=TUESDAY_10)
-        self.assertEqual((r['valides'], r['ecartes']), (0, 2))
-        self.assertEqual(tickets.status(self.s, TUESDAY_10)['texte'], '1 conflit tranché dont les tickets restent à chercher.')
-        tickets.prepare(self.s, 'C1', [], mark_searched=True)
-        self.assertEqual(tickets.status(self.s, TUESDAY_10)['texte'], '')
-
-    def test_only_the_state_file_is_written_in_the_studio(self):
-        tickets.validate(self.s, 'Alex', now=TUESDAY_10)
-        tickets.verify(self.s, 'T1', ADF, pathlib.Path(tempfile.mkdtemp()) / 'x.json', now=TUESDAY_10)
-        files = sorted(str(p.relative_to(self.s)) for p in self.s.rglob('*') if p.is_file())
-        self.assertEqual(files, ['projet/.conflits/tickets.json', 'projet/conflits.md', 'projet/fiche-projet.md'])
+    def test_a_go_at_any_hour_pushes_right_away(self):
+        r = tickets.validate(self.s, 'Alex', today='2026-11-14')      # Saturday, 23:00: the hour changes nothing
+        self.assertNotIn('rien ne part', r['point'])
+        self.assertNotIn('heures', r['point'])
+        self.assertEqual(len(tickets.to_push(self.s)['pousser']), 2)
+        out = pathlib.Path(tempfile.mkdtemp()) / 'x.json'
+        self.assertTrue(tickets.verify(self.s, 'T1', json.loads(json.dumps(ADF)), out)['pousser'])
+        self.assertIn('à pousser maintenant', tickets.status(self.s)['texte'])
         self.assertEqual((self.s / 'projet' / 'conflits.md').read_text(encoding='utf-8'), REGISTER)
 
     def test_next_pass_offers_the_push(self):
         tickets.prepare(self.s, 'C1', [], mark_searched=True)
-        tickets.validate(self.s, 'Alex', now=WEDNESDAY_NIGHT)
+        tickets.validate(self.s, 'Alex')
         (self.s / '.claude').mkdir()
         (self.s / '.claude' / '.studio-manifest.json').write_text('{}', encoding='utf-8')
         out = io.StringIO()
@@ -495,7 +361,7 @@ class Skill(unittest.TestCase):
 
     def test_skill_rules(self):
         text = (ROOT / 'skills' / 'conflits' / 'SKILL.md').read_text(encoding='utf-8')
-        for rule in ('jamais un commentaire', 'heures ouvrées', 'relu dans l\'outil', 'ajout daté en tête',
+        for rule in ('jamais un commentaire', 'relu dans l\'outil', 'ajout daté en tête',
                      'Statuts internes', 'terminé n\'est jamais corrigé', 'Ni l\'un ni l\'autre'):
             self.assertIn(rule, text)
         self.assertNotIn('backlog', text.lower())

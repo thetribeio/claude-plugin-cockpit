@@ -30,7 +30,7 @@ the page's generator):
      "questions": [{"id": "QO-061", "sortie": "client", "type": "question", "titre": "...", "doublons": []},
                    {"id": "C12", "sortie": "seance", "seance": "affinage", ...}]}
 
-`sortie` is one of « client » (sent in that questionnaire), « seance » (kept for a session: affinage, 3 amigos, copil or
+`sortie` is one of « client » (sent in that questionnaire), « seance » (kept for a session: tech, affinage, 3 amigos, copil or
 autre with `seance_libelle`), « pm » (the PM settles it: `reponse` for a question, `choix` remplacer or garder for a
 conflict), « confirmee » (the Studio already settles it and the PM confirms: the question is closed with the decision's
 reference as its answer; a conflict is settled by the `choix` the PM gave, left open and reported when none is given)
@@ -74,8 +74,9 @@ DOSSIER = pathlib.Path('projet') / '.questions-client'
 # « ecartee » is the former output (until 2026-12-02): still valid in the files already written, read again on input.
 SORTIES = ('client', 'seance', 'pm', 'confirmee', 'sans_objet', 'ecartee')
 SORTIES_ACTUELLES = SORTIES[:-1]
-SEANCES = ('affinage', '3 amigos', 'copil', 'autre')
-LIBELLE_SEANCE = {'affinage': 'affinage', '3 amigos': '3 amigos', 'copil': 'COPIL'}
+# « tech » (PM, 2026-12-03): seen internally with the tech team, never sent to the client.
+SEANCES = ('tech', 'affinage', '3 amigos', 'copil', 'autre')
+LIBELLE_SEANCE = {'tech': 'équipe tech (interne)', 'affinage': 'affinage', '3 amigos': '3 amigos', 'copil': 'COPIL'}
 CHOIX = {'remplacer': 'remplacer', 'garder': 'simple discussion'}     # a conflict settled by the PM
 TRI = 'tri des questions client'
 # The PM's own update bullets of the sort: settled (« tranchée. », « tranchée par PRJ-12 : … »), closed « sans objet »,
@@ -442,13 +443,16 @@ def tranchee_sans_modele(c, refs):
 
 # ---------- the list
 
-def releve(studio):
-    """The candidates of `studio`: {'candidates': [...], 'compte': {...}, 'illisibles': [...]}. Nothing is written."""
+def releve(studio, avec_conflits=False):
+    """The candidates of `studio`: {'candidates': [...], 'compte': {...}, 'illisibles': [...]}. Nothing is written.
+    PM, 2026-12-03 (Q13): the list carries open questions only; a conflict is decided in the Studio's conflicts tab,
+    never on the sorting page. `avec_conflits` rebuilds the list as it was before (a list kept from that time stays
+    readable by `inscrire`)."""
     epics = conflits.epics_du_studio(studio)
     client = noms_du_client(studio)
     qo, lues = questions_ouvertes(studio, client, epics, epics_des_tickets(studio, epics))
     ids_uniques(qo)
-    cf = conflits_client(studio)
+    cf = conflits_client(studio) if avec_conflits else []
     tout = regrouper(qo + cf)
     parties, illisibles = deja_parties(studio)
     gardees, exclues = [], []
@@ -711,6 +715,16 @@ def texte_libre(v):
     return ' '.join(str(v or '').replace('«', '"').replace('»', '"').split())
 
 
+def note_sans_reponse(r):
+    """The PM's note of a row when Claude has not answered it yet (no `retour`, or one older than the note), else ''."""
+    note = texte_libre(r.get('note'))
+    retour = r.get('retour') if isinstance(r.get('retour'), dict) else {}
+    if not note or (texte_libre(retour.get('texte')) or texte_libre(retour.get('question'))) and \
+            str(retour.get('maj') or '') >= str(r.get('note_maj') or ''):
+        return ''
+    return note
+
+
 def valider(cid, r, c):
     """(entry for the JSON file, None) or (None, reason in French) for one row on candidate `c`."""
     sortie = norm(r.get('sortie')).strip()
@@ -729,7 +743,7 @@ def valider(cid, r, c):
     if sortie == 'seance':
         seance = norm(r.get('seance')).strip()
         if seance not in SEANCES:
-            return None, "séance à choisir (affinage, 3 amigos, COPIL ou autre)"
+            return None, "séance à choisir (équipe tech, affinage, 3 amigos, COPIL ou autre)"
         e['seance'] = seance
         if seance == 'autre' and texte_libre(r.get('seance_libelle')):
             e['seance_libelle'] = texte_libre(r.get('seance_libelle'))
@@ -745,6 +759,9 @@ def valider(cid, r, c):
             e['reponse'] = texte_libre(r.get('reponse'))
     if sortie == 'sans_objet' and c['type'] == 'conflit':
         e['choix'] = 'garder'                  # « simple discussion »: nothing changes in the documents, the register keeps the trace
+    formulation = texte_libre(r.get('formulation'))
+    if formulation:                            # the PM took Claude's rewording: it is the question the client reads
+        e['question'], e['question_studio'] = formulation, c.get('question') or ''
     e.update({'type': c.get('type') or 'question', 'titre': c.get('titre') or '',
               'doublons': [d['id'] for d in c.get('doublons') or [] if isinstance(d, dict) and d.get('id')]})
     return e, None
@@ -840,18 +857,23 @@ def inscrire(studio, lignes, pm, questionnaire=None, essai=False, jour=None):
     'non_triees': n, 'ecrit': [sentences], 'erreurs': [sentences], 'conflits': sentence}. `essai`: nothing written."""
     jour = jour or aujourdhui()
     nom, candidates, date = candidates_du_tri(studio, questionnaire)
-    r = {'questionnaire': nom, 'date': date, 'retenues': [], 'ignorees': [], 'ecrit': [], 'erreurs': [], 'essai': essai}
+    r = {'questionnaire': nom, 'date': date, 'retenues': [], 'ignorees': [], 'ecrit': [], 'erreurs': [], 'essai': essai,
+         'notes': []}
     for cid, ligne in lignes.items():
         c = candidates.get(cid)
         if not c:
             r['ignorees'].append((cid, "elle n'est pas dans la liste du tri"))
+            continue
+        note = note_sans_reponse(ligne)
+        if note:                               # Claude answers first: nothing of this row is inscribed yet
+            r['notes'].append((cid, note))
             continue
         e, raison = valider(cid, ligne, c)
         if raison:
             r['ignorees'].append((cid, raison))
         else:
             r['retenues'].append(e)
-    r['non_triees'] = len([i for i in candidates if i not in {e['id'] for e in r['retenues']} | {i for i, _ in r['ignorees']}])
+    r['non_triees'] = len([i for i in candidates if i not in {e['id'] for e in r['retenues']} | {i for i, _ in r['ignorees']} | {i for i, _ in r['notes']}])
     fichier = pathlib.Path(studio) / DOSSIER / f'{nom}.json'
     existant = {'version': 1, 'questionnaire': nom, 'date': date, 'questions': []}
     if fichier.is_file():
@@ -976,6 +998,7 @@ def texte_inscription(r):
               f"({len(n['client'])} pour le client, {len(n['seance'])} pour une séance, {len(n['pm'])} que tu tranches, "
               f"{len(n['confirmee'])} décisions confirmées, {len(n['sans_objet'])} sans objet), "
               f"{r['non_triees']} pas encore triées (laissées telles quelles)."]
+    lignes += [f"{i} : en attente de ta réponse à la note : « {n} »" for i, n in r['notes']]
     lignes += [('Serait fait : ' if r['essai'] else 'Écrit : ') + x for x in r['ecrit']]
     for e in r['retenues']:
         if e.get('lue_comme'):
@@ -1038,8 +1061,8 @@ def texte(r, studio):
     if 'questions_lues' in k:
         lignes.append(f"{pluriel(k['total'], 'question pour le client', 'questions pour le client')} : "
                       f"{k['questions']} questions ouvertes retenues sur {k['questions_lues']} lues, "
-                      f"{pluriel(k['conflits'], 'conflit qui attend le client', 'conflits qui attendent le client')}, "
-                      f"{k['regroupees']} regroupées sous une autre du même sujet"
+                      + (f"{pluriel(k['conflits'], 'conflit qui attend le client', 'conflits qui attendent le client')}, " if k['conflits'] else '')
+                      + f"{k['regroupees']} regroupées sous une autre du même sujet"
                       + (f", {k['exclues']} déjà triées lors d'un questionnaire précédent" if k['exclues'] else '') + '.')
         if k.get('destinataire_inconnu'):
             lignes.append(f"{k['destinataire_inconnu']} sans destinataire écrit : à toi de dire si elles vont au client.")

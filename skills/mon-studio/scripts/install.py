@@ -57,7 +57,6 @@ Answering an authorization from the page is off by default, and nothing here tur
     switch reponses-directes-minutes <n>   reponses_directes_minutes (1 to 30)
     switch reponses-directes-sessions toutes   ends the trial: drops reponses_directes_sessions, every session answers
     switch decoupe-seuil <tokens>          decoupe_seuil_tokens, the heavy-session hook's threshold (300000 by default)
-    switch regle <name> on|off             an optional rule of regles/optionnelles (heures-publication)
     switch rangement on|off                rangement_auto: finished one-action sessions archived (on by default)
     switch rangement-heures <n>            rangement_heures: hours without activity before archiving (2 by default, 24 until 0.3.34)
     switch rangement-propose on|off        rangement_propose: once a day, a top-level session of the app ends its
@@ -916,7 +915,6 @@ def status():
         'controleBareme': state.get('controle_bareme') is not False,
         'rangementHeures': state.get('rangement_heures') or 2,
         'decoupeSeuilTokens': state.get('decoupe_seuil_tokens'),
-        'reglesOptionnelles': state.get('regles_optionnelles') or [],
         'draftsNoted': (INTERNAL / 'brouillons.json').exists(),
         'scriptRules': script_rules_state(),
         'actionsRefusees': deny_state(),
@@ -1078,9 +1076,6 @@ def plan():
         lines.append('donnerait  ces règles de travail au démarrage de chaque session : ' + ', '.join(given))
     if skipped:
         lines.append('laisserait les règles que ton CLAUDE.md importe déjà : ' + ', '.join(skipped))
-    optional = sorted(p.stem for p in OPTIONAL_RULES.glob('*.md'))
-    if optional:
-        lines.append('ne donnerait pas, sauf demande : ' + ', '.join(optional) + ' (règle optionnelle, `switch regle <nom> on`)')
     lines.append('ajouterait dans chaque session : la consigne de numéroter les questions au PM (dans un projet suivi), '
                  'le rappel de finir par « À trancher » ou « Rien à faire de ton côté », et l\'alerte de session lourde '
                  '(au-delà de 300 000 tokens)')
@@ -1900,7 +1895,6 @@ BOOLEAN_SWITCHES = {'autorisations': 'autorisations_tableau', 'reponses-directes
                     'controle-modele': 'controle_modele', 'controle-format': 'controle_format', 'controle-fin-de-tour': 'controle_fin_de_tour',
                     'rangement-propose': 'rangement_propose', 'rangement-sans-demander': 'rangement_sans_demander',
                     'reglage-ouverture': 'reglage_ouverture', 'controle-bareme': 'controle_bareme'}
-OPTIONAL_RULES = PLUGIN_ROOT / 'regles' / 'optionnelles'
 SEUIL_MIN = 50000
 
 
@@ -1950,13 +1944,6 @@ def switch(name, value):
             record_state(drop=('pm',))
             print('pm : retiré, le nom vient de git (user.name), sinon du compte du Mac.')
         return 0
-    if name == 'regle' and ' ' in value:
-        rule, _, onoff = value.partition(' ')
-        if (OPTIONAL_RULES / f'{rule}.md').is_file() and onoff in on:
-            wanted = [r for r in state.get('regles_optionnelles') or [] if r != rule] + ([rule] if on[onoff] else [])
-            record_state(regles_optionnelles=wanted)
-            print(f'Règle {rule} : {"donnée dans les sessions ouvertes désormais" if on[onoff] else "retirée"}.')
-            return 0
     print('Interrupteur inconnu ou valeur invalide. ' + __doc__[__doc__.index('    switch autorisations'):__doc__.index('The keys:')].strip())
     return 2
 

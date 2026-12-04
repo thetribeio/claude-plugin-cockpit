@@ -14,7 +14,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # Bytes of UTF-8 text, about 3.7 per token in French.
 RULES_TOTAL = 10_500         # regles/*.md, given at the start of every session (9,741 in 0.3.2; 9,906 in 0.3.10: rule 4 says the app's end-of-turn card starts with the same « Qn · titre »; 10,369 in 0.3.12: rule 6 of modele-effort, the session says which model and effort fit at its first message)
-OPTIONAL_RULE = 1_500        # one rule of regles/optionnelles/, given only when the PM turned it on
 SKILL_DESCRIPTIONS = 1_700   # the descriptions listed in every session, all skills together (1,516 on 2026-11-17)
 EACH_MESSAGE = 240           # what a UserPromptSubmit hook echoes at every message of the PM, kept until the session ends
 
@@ -38,10 +37,6 @@ class ContextBudget(unittest.TestCase):
         total = sum(sizes.values())
         self.assertLessEqual(total, RULES_TOTAL, f'regles/*.md : {total} octets pour un plafond de {RULES_TOTAL} ({sizes}). '
                              'Raccourcir une règle, ou relever le plafond dans le même commit en disant pourquoi.')
-
-    def test_an_optional_rule_stays_short(self):
-        for p in sorted((ROOT / 'regles' / 'optionnelles').glob('*.md')):
-            self.assertLessEqual(size(p), OPTIONAL_RULE, p.name)
 
     def test_the_skill_descriptions_stay_under_their_ceiling(self):
         sizes = {p.parent.name: len(description(p).encode('utf-8')) for p in sorted(ROOT.glob('skills/*/SKILL.md'))}

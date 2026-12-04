@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 · 2026-12-04 · la règle des heures de publication quitte le cockpit, page de tri des questions au client refondue
+
+- La règle « Heures de publication » (rien ne part hors des heures ouvrées) était la règle personnelle d'un seul PM : elle n'a plus sa place dans le cockpit. Le fichier de règle optionnelle, l'interrupteur « je veux la règle des heures de publication » et la mention dans le plan d'installation disparaissent. Une ancienne clé `regles_optionnelles` dans `cockpit.json` est simplement ignorée.
+- Corriger les tickets d'un conflit : une fois ton go donné, la description part tout de suite, à toute heure. Le go explicite, la description seulement et la relecture du ticket juste avant chaque push restent.
+- Page de tri des questions au client : les cartes sont lisibles (détail complet, note du PM, un clic par choix) ; quatre sections par effort avec un filtre par epic ; seules les questions ouvertes y figurent ; le modèle propose une sortie par question ; une session « Équipe tech (interne) » reçoit les questions qui relèvent de l'équipe.
+
 ## 0.1.4 · 2026-12-02 · Today ne remontre plus chaque matin les mêmes attentes
 
 - « Sans réponse » (Today) ne montre une attente de tiers que le jour où elle atteint 2 jours ouvrés, celui où la relancer. Avant, toutes les attentes de plus de 2 jours y revenaient chaque matin, la plus vieille en tête.

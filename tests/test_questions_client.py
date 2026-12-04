@@ -164,8 +164,8 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         os.environ.pop('CONFLITS_JUGEMENT', None)
 
-    def releve(self):
-        return qc.releve(self.studio)
+    def releve(self, avec_conflits=False):
+        return qc.releve(self.studio, avec_conflits)      # since Q13 the list carries open questions only
 
     def ids(self, r=None):
         return [c['id'] for c in (r or self.releve())['candidates']]
@@ -206,20 +206,27 @@ class LesQuestionsOuvertes(Base):
 
 
 class LesConflits(Base):
-    def test_a_case_waiting_for_the_client_is_kept_with_its_epic(self):
+    def test_the_list_carries_no_conflict_since_q13(self):
         r = self.releve()
+        self.assertEqual({c['type'] for c in r['candidates']}, {'question'})
+        self.assertEqual(r['compte']['conflits'], 0)
+        self.assertEqual(self.une('QO-002', r)['doublons'], [])
+        self.assertNotIn('conflit', qc.texte(r, self.studio))
+
+    def test_a_case_waiting_for_the_client_is_kept_with_its_epic(self):
+        r = self.releve(True)       # the list as it was before Q13
         tous = {c['id']: c for c in r['candidates']}
         groupe = [d['id'] for c in tous.values() for d in c['doublons']]
         self.assertIn('C1', groupe)            # same subject as QO-002: under it
         self.assertEqual(self.une('QO-002', r)['doublons'][0]['raison'], 'C1 cite QO-002')
 
     def test_a_case_to_confirm_with_the_client_not_yet_attached_is_kept(self):
-        c = self.une('C2')
+        c = self.une('C2', self.releve(True))
         self.assertEqual((c['type'], c['proposition'], c['epic']), ('conflit', 'un seuil par produit', ''))
         self.assertIn('Avant : un seuil par site', c['question'])
 
     def test_a_case_the_pm_settles_or_took_off_the_client_list_is_not_a_candidate(self):
-        ids = self.ids()
+        ids = self.ids(self.releve(True))
         self.assertNotIn('C3', ids)           # « remplacer »: the PM's
         self.assertNotIn('C4', ids)           # attached, recommended for the client, no « Attend »: the PM took it off
 
@@ -253,7 +260,7 @@ class DejaParties(Base):
         self.ecrire('2026-11-02.json', {'version': 1, 'questionnaire': '2026-11-02', 'questions': [
             {'id': 'C1', 'sortie': 'client'}, {'id': 'QO-007', 'sortie': 'seance', 'seance': 'affinage'},
             {'id': 'QO-008', 'sortie': 'pm'}, {'id': 'QO-004', 'sortie': 'ecartee'}]})
-        r = self.releve()
+        r = self.releve(True)      # a list made before Q13: the group holds the conflict
         ids = self.ids(r)
         self.assertNotIn('QO-002', ids)       # its group holds C1, sent
         self.assertNotIn('QO-007', ids)
@@ -368,7 +375,7 @@ class DejaTrancheAvecModele(Base):
 
     def test_a_conflict_is_judged_only_against_entries_after_both_its_values(self):
         refs = qc.references(self.studio)
-        c = dict(self.une('C2'), titre='Garde des relevés', question='relevés gardés deux ans ?')
+        c = dict(self.une('C2', self.releve(True)), titre='Garde des relevés', question='relevés gardés deux ans ?')
         self.assertEqual(c['apres'], '2026-10-20')
         self.assertNotIn('PRJ-53', [e['ref'] for e in qc.entrees_voisines(c, refs)])   # dated 2026-10-20: not after
 
