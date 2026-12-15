@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.7 · 2026-12-15 · le rangement range le travail fini, pas le tour fini
+
+- Une session dont le dernier message annonce une suite (« reste à jouer avec toi », « je le ferai à la prochaine passe », « mi-février », une partie « pas encore commencée ») n'est plus rangée, même s'il finit par « Rien à faire de ton côté » : elle reste 7 jours, puis t'est seulement proposée. La session qui l'a lancée attend avec elle. Cas réel : deux sessions de recette rangées le 12/12 avec une passe manuelle encore à jouer.
+- Les sessions que tu as ouvertes toi-même peuvent être rangées, mais jamais sans ton accord : mêmes vérifications, rien depuis 24 h, puis une question par jour au plus. Une session que tu gardes n'est pas reproposée pendant 7 jours.
+- Avec l'accord permanent (`rangement_sans_demander`), le passage silencieux ne prend plus que les sessions lancées par une autre session et sans suite annoncée ; les autres passent par la question du jour.
+- Une question qui demande d'envoyer un brouillon (« Relire et envoyer le brouillon dans #canal ») quitte le tableau quand ce brouillon, posé par la session qui la pose, est noté envoyé ; une ligne relayée par un contremaître se ferme aussi.
+- Le point du matin rend `envoyes: [{cle, lien}]` ; Mon Studio contrôle le lien (canal du brouillon, message plus tardif) et inscrit `envoye_le`. Un brouillon envoyé n'est plus à vérifier.
+- La vérification Slack compare les premiers mots du brouillon sans la mise en forme (`*x*`, mentions, liens) et commence dès le jour ouvré suivant.
+- Mon Studio : un geste sur une ligne dépliée la replie ; « Ensuite » est rangé par fraîcheur, par petits groupes de trois lignes au plus d'un même projet.
+
 ## 0.1.6 · 2026-12-04 · un conflit « pour le client » reste d'abord au PM
 
 - Un conflit dont la recommandation est « à confirmer avec le client » ne part plus tout seul dans la liste d'attente du client : il reste dans ta liste, compté à part (« dont 9 que je propose d'envoyer au client si tu es d'accord »). Seul toi l'envoies, par « À confirmer avec le client » ; ni le rattachement par epic ni la passe du matin ne le font à ta place.

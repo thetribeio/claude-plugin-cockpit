@@ -181,7 +181,8 @@ class Page(unittest.TestCase):
 
     def test_each_request_is_a_main_table_row_sorted_close_due_date_then_newest(self):
         # PM, Q37 of 2026-11-06: a close deadline first, then the newest; a far deadline does not reorder.
-        # PM, 2026-11-19 (Q3): each request in the block of its Studio; Beta (its newest is 1 h old) before Alpha (1 day).
+        # PM, 2026-12-04: the freshest first (Beta, 1 h), and « Caler le point » (Beta, 3 days) comes up next to it, being
+        # at most 3 places lower.
         out = self.run_page(outils=['lignes', 'clore'])
         t = out['tableau']
         order = [t.index(x) for x in ('Envoyer le devis', 'Caler le point', 'Valider la maquette', 'Relire &lt;le&gt; planning')]

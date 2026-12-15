@@ -76,6 +76,11 @@ import sys
 import time
 import unicodedata
 
+try:
+    import fcntl
+except ImportError:   # Windows: the atomic replace alone
+    fcntl = None
+
 ICI = pathlib.Path(__file__).resolve().parent
 
 
@@ -682,6 +687,8 @@ def brouillons_a_verifier(studios, maintenant):
     entrees = [e for e in notes or [] if isinstance(e, dict) and e.get('outil') in OUTILS and isinstance(e.get('cle'), str)
                and isinstance(e.get('cree_le'), str) and DATE.match(e['cree_le'][:10])]
     for e in sorted(entrees, key=lambda e: e['cree_le']):
+        if e.get('envoye_le'):
+            continue   # checked and found sent: a recorded fact (noter_envoyes), no longer to check
         try:
             n = jours_ouvres_apres(dt.date.fromisoformat(e['cree_le'][:10]), aujourdhui)
         except ValueError:
@@ -690,7 +697,9 @@ def brouillons_a_verifier(studios, maintenant):
              'destinataire': _texte(e.get('destinataire'), 120), 'objet': _texte(e.get('objet'), TITRE_MAX),
              'canal': _texte(e.get('canal'), 120), 'fil': _texte(e.get('fil'), 80), 'lien': _lien(e.get('lien')),
              'projet': _projet_du_dossier(e.get('dossier'), studios), 'depuis': e['cree_le'][:10]}
-        if n < 2 or (e['outil'] == 'slack' and n > SLACK_JOURS_OUVRES) or est_ferme('brouillons', x, deja):
+        # Slack from the next working day (2026-12-08: Q79, a draft sent in minutes stayed listed four days); Gmail after two.
+        if n < (1 if e['outil'] == 'slack' else 2) or (e['outil'] == 'slack' and n > SLACK_JOURS_OUVRES) \
+                or est_ferme('brouillons', x, deja):
             continue
         if e['outil'] == 'gmail':
             if gmail >= BROUILLONS_GMAIL_MAX:
@@ -726,7 +735,76 @@ def verifier(maintenant=None):
     return {'maintenant': _maintenant(maintenant), 'a_verifier': ouverts, 'point': point}
 
 
-def ecrire(texte):
+SLACK_PERMALIEN = re.compile(r'^https://[a-z0-9-]+\.slack\.com/archives/([A-Z0-9]+)/p(\d{10})(\d{6})(?:\?\S*)?$', re.I)
+
+
+def _refus_envoye(entree, lien):
+    """Why `lien` cannot prove this draft sent, or None. Slack: the permalink of a message of the draft's own channel,
+    posted after the draft was created (as the proof of a closed Slack line, tests/test_cockpit_slack_preuve.py).
+    Gmail: a link of mail.google.com."""
+    if not isinstance(lien, str) or not OUTILS.get(entree.get('outil'), re.compile('^$')).match(lien):
+        return "lien d'un autre outil"
+    if entree['outil'] == 'gmail':
+        return None
+    m = SLACK_PERMALIEN.match(lien)
+    if not m:
+        return "ce n'est pas le lien d'un message Slack"
+    if m.group(1).upper() != str(entree.get('canal') or '').upper():
+        return 'canal différent de celui du brouillon'
+    cree = parc.ts_iso(entree.get('cree_le'))
+    if cree is None or float(f'{m.group(2)}.{m.group(3)}') <= cree:
+        return 'message antérieur au brouillon'
+    return None
+
+
+def noter_envoyes(envoyes, maintenant=None):
+    """Records in .parc/brouillons.json (`envoye_le`, `envoye_lien`) the drafts the morning task found sent, each with
+    the link of the message that proves it (`envoyes`: [{cle, lien}]). Returns ({keys recorded}, [(key, reason)]): an
+    unknown draft, a link of another channel or earlier than the draft is set aside, the draft stays to check. Written
+    atomically under the lock of hooks/brouillons.py (brouillons.json.lock); no lock within two seconds: nothing written."""
+    maintenant = time.time() if maintenant is None else maintenant
+    demandes = [x for x in envoyes if isinstance(x, dict) and isinstance(x.get('cle'), str)] if isinstance(envoyes, list) else []
+    if not demandes:
+        return set(), []
+    chemin = parc.INTERNE / 'brouillons.json'
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(chemin.with_name('brouillons.json.lock'), os.O_RDWR | os.O_CREAT, 0o644)
+    pris, fin = fcntl is None, time.monotonic() + 2
+    try:
+        while not pris:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                pris = True
+            except OSError:
+                if time.monotonic() > fin:
+                    break
+                time.sleep(0.05)
+        if not pris:
+            return set(), [(x['cle'], 'brouillons.json verrouillé') for x in demandes]
+        notes = parc.lire_json(chemin, {})
+        liste = notes.get('brouillons') if isinstance(notes, dict) else None
+        par_cle = {e['cle']: e for e in liste or [] if isinstance(e, dict) and isinstance(e.get('cle'), str)}
+        valides, ecartes = set(), []
+        for x in demandes:
+            e = par_cle.get(x['cle'])
+            raison = 'brouillon inconnu' if e is None else _refus_envoye(e, x.get('lien'))
+            if raison:
+                ecartes.append((x['cle'], raison))
+                continue
+            e['envoye_le'] = dt.datetime.fromtimestamp(maintenant).astimezone().isoformat(timespec='seconds')
+            e['envoye_lien'] = x['lien']
+            valides.add(x['cle'])
+        if valides:
+            notes['version'] = notes.get('version', 1)
+            parc.ecrire_atomique(chemin, json.dumps(notes, ensure_ascii=False, indent=1))
+        return valides, ecartes
+    finally:
+        if fcntl is not None and pris:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def ecrire(texte, maintenant=None):
     """Puts `texte`, the whole point as the task writes it, in place of matin.json, atomically, when it is a JSON object
     with a readable `genere_le`. Returns (True, report) or (False, reason); refused, matin.json stays as it is. The task
     gives the text, never a file (2026-11-10: a file tool outside the task's folder waits on a prompt nobody answers)."""
@@ -739,7 +817,14 @@ def ecrire(texte):
         return False, "ce n'est pas un objet JSON"
     if _jour_de(brut.get('genere_le')) is None:
         return False, 'genere_le manquant ou illisible'
+    ecartes = []
+    if 'envoyes' in brut:
+        valides, ecartes = noter_envoyes(brut.pop('envoyes'), maintenant)
+        if isinstance(brut.get('brouillons'), list):   # a sent draft leaves the list at once
+            brut['brouillons'] = [x for x in brut['brouillons'] if not (isinstance(x, dict) and x.get('cle') in valides)]
     parc.ecrire_atomique(_sortie() / 'matin.json', json.dumps(brut, ensure_ascii=False, indent=1))
+    if ecartes:
+        return True, 'matin.json écrit ; envoyés écartés : ' + ' ; '.join(f'{c} ({r})' for c, r in ecartes)
     return True, 'matin.json écrit'
 
 

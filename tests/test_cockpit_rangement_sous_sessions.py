@@ -81,10 +81,10 @@ class RienAFaire(unittest.TestCase):
             self.assertFalse(ok, kw)
             self.assertIn('question', why)
 
-    def test_a_session_the_pm_opened_never_moves(self):
-        ok, why = juge(parent=None, parent_titre=None, jetable=False)
-        self.assertFalse(ok)
-        self.assertIn('dialogue', why)
+    def test_a_session_the_pm_opened_is_judged_like_the_others(self):
+        ok, why = juge(parent=None, parent_titre=None, jetable=False, humains=1, activite=NOW - 30 * 3600)
+        self.assertTrue(ok)
+        self.assertIn('ouverte par toi', why)
 
 
 class RemonteeAuPremierNiveau(unittest.TestCase):

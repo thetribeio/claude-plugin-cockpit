@@ -814,25 +814,32 @@ tr.retiree .titre { text-decoration:line-through }
     if (!l.attend_nom || !l.depuis) return "";
     return l.attend_nom + " attend depuis " + Math.max(7, Math.floor((Date.now() - l.depuis) / 86400000)) + " j";
   }
-  // The order of « Ensuite » (PM, 2026-11-19): the server's order of the board (parc.py, lignes_et_anciennes), with the
-  // ingestion's requests (« À toi ») placed in the block of their Studio instead of all on top. Studios: the most urgent
-  // line first, then the most recent line of that urgency; in a Studio: urgency, close deadline, most recent. Urgency:
-  // close deadline 0, a session that waits for less than 24 h 1, open 2, « à confirmer » 5 (rang_urgence). A line of a
-  // session carries its own (urgence, recente); a request has a close deadline or none.
+  // The order of « Ensuite » (PM, 2026-12-04, was Studio by Studio since 2026-11-19): the freshest line first, so that
+  // what just came is not buried under an older project's block. A line of the same project a few places lower comes up
+  // next to it (ENSUITE_FENETRE places at most), in groups of ENSUITE_GROUPE lines at most: small blocks by project
+  // without losing the order of freshness. Before them, the close deadlines, the nearest first (Q37, 2026-11-06); after
+  // them, the « à confirmer » lines (urgence 5, rang_urgence). Freshness: when the line appeared (depuis), the age its row
+  // shows, so the order reads at a glance (the last movement of a session, recente, made it look shuffled).
+  var ENSUITE_FENETRE = 3, ENSUITE_GROUPE = 3;
   function ordreEnsuite(liste) {
-    var u = function (l) { return l.a_toi ? (l.proche ? 0 : 2) : (typeof l.urgence === "number" ? l.urgence : 2); };
-    var r = function (l) { return l.a_toi ? l.depuis || 0 : l.recente || l.depuis || 0; };
-    var best = {};
-    liste.forEach(function (l) {
-      var b = best[l.studio], ul = u(l), rl = r(l);
-      if (!b || ul < b.u) best[l.studio] = { u: ul, r: rl };
-      else if (ul === b.u && rl > b.r) b.r = rl;
-    });
-    return liste.map(function (l, i) { return { l: l, i: i }; }).sort(function (x, y) {
-      var a = x.l, b = y.l, sa = best[a.studio], sb = best[b.studio];
-      return (sa.u - sb.u) || (sb.r - sa.r) || (String(a.studio) < String(b.studio) ? -1 : String(a.studio) > String(b.studio) ? 1 : 0) ||
-        (u(a) - u(b)) || ((a.proche ? a.echeance || 0 : 0) - (b.proche ? b.echeance || 0 : 0)) || (r(b) - r(a)) || (x.i - y.i);
+    var fin = function (l) {
+      var u = l.a_toi ? (l.proche ? 0 : 2) : (typeof l.urgence === "number" ? l.urgence : 2);
+      return u === 0 ? 0 : u >= 5 ? 2 : 1;
+    };
+    var r = function (l) { return l.depuis || l.recente || 0; };
+    var ech = function (l) { return fin(l) === 0 && l.echeance ? l.echeance : 0; };
+    var reste = liste.map(function (l, i) { return { l: l, i: i }; }).sort(function (x, y) {
+      return (fin(x.l) - fin(y.l)) || (ech(x.l) - ech(y.l)) || (r(y.l) - r(x.l)) || (x.i - y.i);
     }).map(function (x) { return x.l; });
+    var out = [];
+    while (reste.length) {
+      var tete = reste.shift(), n = 1, j = 0;
+      out.push(tete);
+      while (j < reste.length && j < ENSUITE_FENETRE && n < ENSUITE_GROUPE) {
+        if (reste[j].studio === tete.studio && fin(reste[j]) === fin(tete)) { out.push(reste.splice(j, 1)[0]); n++; } else j++;
+      }
+    }
+    return out;
   }
   var VIEILLE_MS = 21 * 86400000;
   function vieille(l) { return !l.remontee && !l.en_tete && !!l.depuis && Date.now() - l.depuis > VIEILLE_MS; }
@@ -1076,8 +1083,8 @@ tr.retiree .titre { text-decoration:line-through }
     if (!bandes.dabord.length && !bandes.ensuite.length && !remontees.haut.length) { $("boite").innerHTML = '<p class="empty">' + (horsService ? "Mon Studio ne lit plus l'app : impossible de dire ce qui t'attend." : etat.filtre ? "Rien ne t'attend sur « " + esc(etat.filtre) + " » : « Tout afficher » remet les autres projets." : autorisations.length ? "Rien d'autre ne t'attend." : anciennes.length || bandes.attendre.length ? "Rien de récent ne t'attend." : aucunStudio ? ACCUEIL : "Rien ne t'attend.") + "</p>"; }
     else {
       // Three bands (PM, 2026-11-17: « ce qui est très impactant et très peu coûteux en premier »): « D'abord » the
-      // lines of strong impact, whatever their origin, the short answers first; « Ensuite » the others in the order
-      // they had (requests of the ingestion, then Studio by Studio, the lines outside any Studio last); « Peut
+      // lines of strong impact, whatever their origin, the short answers first; « Ensuite » the others, the freshest
+      // first in small groups by project (ordreEnsuite); « Peut
       // attendre », folded under the table, the lines of weak impact and those with no movement for 21 days.
       var html = entete, avantStudio = null, ancres = {};
       var titreBande = function (nom, n) { return '<tr class="bande-titre"><td colspan="5">' + nom + ' <span class="n">· ' + n + "</span></td></tr>"; };
@@ -2713,7 +2720,21 @@ tr.retiree .titre { text-decoration:line-through }
     tr.nextElementSibling.hidden = !ouvert;
     tr.setAttribute("aria-expanded", String(ouvert));
   }
+  // A gesture done from an unfolded line folds it back (PM, 2026-12-04): the PM is done with it and moves on to another
+  // line. « Lire » in the detail is not a gesture: it shows the file there.
+  var GESTES_QUI_REPLIENT = "[data-repondre], [data-reveil], [data-sid], [data-plus-tard], [data-abandonner], [data-retirer], " +
+    "[data-clore], [data-reclasser], [data-slack], [data-fichier]";
+  function replierApresGeste(ev) {
+    var g = ev.target.closest && ev.target.closest(GESTES_QUI_REPLIENT), tr = g && !g.disabled && g.closest && g.closest("tr");
+    if (tr && tr.classList.contains("detail")) tr = tr.previousElementSibling;
+    var cle = tr && tr.getAttribute("data-deplier");
+    if (!cle || !etat.deplies[cle]) return;
+    delete etat.deplies[cle];
+    tr.setAttribute("aria-expanded", "false");
+    if (tr.nextElementSibling && tr.nextElementSibling.classList.contains("detail")) tr.nextElementSibling.hidden = true;
+  }
   document.addEventListener("click", function (ev) {
+    replierApresGeste(ev);
     var vc = ev.target.closest && ev.target.closest("[data-vue-conflits]");
     if (vc) {
       ev.preventDefault(); ev.stopPropagation();

@@ -4043,6 +4043,47 @@ def preuve_du_geste(texte, depuis, metas, studios, sauf=()):
             'quand': m.get('creee') or 0}
 
 
+# Le geste « relire et envoyer le brouillon » est fait quand brouillons.json (hooks/brouillons.py) porte un brouillon de la
+# session qui demande, posé avant la question (ou quelques minutes après), et que la tâche du matin a vérifié et noté envoyé
+# (`envoye_le`, matin.py). Strict : un verbe d'envoi collé au mot « brouillon », sans négation ; si la question nomme un canal
+# (#xxx), seul un brouillon de ce canal compte ; sans canal, tous les brouillons de la session doivent être envoyés.
+VERBE_ENVOI = r"(?:envoy|post|publi)\w*"
+ENVOI_BROUILLON = re.compile(r"(?i)\b" + VERBE_ENVOI + r"[^.\n]{0,60}?\bbrouillons?\b|\bbrouillons?\b[^.\n]{0,60}?\b" + VERBE_ENVOI)
+CANAL_CITE = re.compile(r"(?<![\w&/])#([\w-]{2,80})")
+FENETRE_BROUILLON = 120   # caractères après le brouillon où chercher le canal
+MARGE_BROUILLON_S = 600   # un brouillon posé jusqu'à 10 min après la question en est encore la réponse
+
+
+def preuve_brouillon_envoye(texte, depuis, sid, brouillons):
+    """« réglé : brouillon envoyé dans <destinataire> » quand la question demande d'envoyer un brouillon de la session
+    `sid` (celle qui demande : la `source` d'une ligne relayée par un contremaître) et que tous les brouillons visés,
+    notés par le hook avant la question, sont vérifiés envoyés (`envoye_le`) ; None sinon."""
+    texte = ' '.join(str(texte or '').split())
+    m = ENVOI_BROUILLON.search(texte)
+    if not m or not sid or not depuis or GESTE_NIE.search(texte[max(0, m.start() - 30):m.end()]):
+        return None
+    canaux = {c.lower() for c in CANAL_CITE.findall(texte[m.start():m.end() + FENETRE_BROUILLON])}
+    mes = []
+    for e in brouillons if isinstance(brouillons, list) else []:
+        if not isinstance(e, dict) or e.get('session_locale') != sid:
+            continue
+        cree = ts_iso(e.get('cree_le'))
+        if cree is not None and cree <= depuis + MARGE_BROUILLON_S:
+            mes.append(e)
+
+    def dest(e):
+        return str(e.get('destinataire') or '').lstrip('#').lower()
+    if canaux:
+        mes = [e for e in mes if e.get('outil') == 'slack' and dest(e) in canaux]
+        if {dest(e) for e in mes} != canaux:
+            return None   # un canal nommé sans brouillon à lui : pas une preuve
+    if not mes or not all(ts_iso(e.get('envoye_le')) is not None for e in mes):
+        return None
+    noms = sorted({(e.get('destinataire') or e.get('objet') or e.get('outil') or '?') for e in mes})
+    return {'preuve': 'réglé : brouillon envoyé dans ' + ', '.join(noms), 'brouillons': [e.get('cle') for e in mes],
+            'envoye_lien': next((e['envoye_lien'] for e in mes if e.get('envoye_lien')), '')}
+
+
 A_CONFIRMER_TEXTE = ("Tu as écrit à la session après la question et elle s'est mise au travail. Ce n'est pas toujours "
                      "la réponse : confirme, ou garde la ligne ouverte.")   # les mots du tableau du chantier
 RANG_A_CONFIRMER = 5   # une ligne « à confirmer » passe sous les lignes ouvertes de son Studio, comme au tableau
@@ -4249,8 +4290,15 @@ def lignes_et_anciennes(sessions, metas, autos, jours, maintenant, cache=None, f
     fermees = fermees if fermees is not None else []
     studios = dossiers_de_l_instantane()
 
+    notes = lire_json(INTERNE / 'brouillons.json', {})
+    notes = [e for e in (notes.get('brouillons') if isinstance(notes, dict) else None) or [] if isinstance(e, dict)]
+    avec_envoi = {e.get('session_locale') for e in notes if e.get('envoye_le')}
+
     def prouvee(d, texte, depuis, sid, **plus):
         f = preuve_du_geste(texte, depuis, metas, studios, {sid})
+        if not f and sid in avec_envoi:
+            # sid : la session qui demande (pour une ligne relayée, sa `source`), jamais le contremaître
+            f = preuve_brouillon_envoye(texte, depuis, sid, notes)
         if f:
             libelle = ' : '.join(x for x in (d.get('titre'), d.get('suite')) if x)
             fermees.append(dict(f, texte=couper(nettoyer(libelle), 200), depuis=depuis, **plus))

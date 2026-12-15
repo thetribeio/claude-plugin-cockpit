@@ -390,12 +390,12 @@ class Prompt(unittest.TestCase):
         self.assertIn("`brouillons` : ceux de la sortie de `preparer` qui n'ont pas été envoyés", c)
         self.assertIn('`{"cle", "projet", "outil", "destinataire", "objet", "depuis", "lien"}`', c)
         self.assertIn('une seule lecture chacun', c)
-        self.assertIn('une seule recherche par canal', c)
-        self.assertIn('Introuvable ou plus marqué brouillon (envoyé ou supprimé) : il ne compte plus', c)
+        self.assertIn('une seule lecture par canal', c)
+        self.assertIn('Introuvable : il ne compte plus', c)
         self.assertIn('`viewUrl`', c)
         self.assertIn("tu n'en modifies ni n'en supprimes aucun", c)
         self.assertNotIn('—', c)
-        self.assertLess(len(c.split()), 1500, 'the prompt stays short')
+        self.assertLess(len(c.split()), 1750, 'the prompt stays short')
 
 
 if __name__ == '__main__':

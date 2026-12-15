@@ -211,6 +211,61 @@ class Proposition(Base):
         self.assertIn('Ranger 2 sessions finies', rg.hook({'prompt': 'Bonjour', 'cwd': str(pathlib.Path.home() / 'Mon Studio')}, NOW))
 
 
+class AvecAccord(Base):
+    """0.1.7 (PM, Q1 and Q3, 2026-12-15): with the standing agreement, a session that carries `demander` (opened by
+    the PM, or whose last message announced a suite) never goes without asking: it comes in a question, once a day,
+    then is left alone 7 days."""
+
+    def setUp(self):
+        super().setUp()
+        self.ecrire('cockpit.json', {'rangement_sans_demander': True})
+        self.ecrire('rangement.json', {'calcule': NOW - 600, 'a_ranger': [
+            {'id': A, 'titre': 'Alpha · Vérifier un lien',
+             'raison': 'lancée par « Alpha · Suivi », rapport rendu, rien à trancher, inactive depuis 30 h'},
+            {'id': B, 'titre': 'Beta · Relire une note', 'demander': 'ouverte par toi',
+             'raison': 'ouverte par toi, rapport rendu, rien à trancher, inactive depuis 50 h'}]})
+
+    def test_silent_pass_and_question_apart(self):
+        t = self.proposer()
+        silencieuse, _, question = t.partition('question de rangement du jour')
+        self.assertIn(f'confirmer --ids {A}', silencieuse)
+        self.assertNotIn(B, silencieuse)
+        self.assertIn('Qn · Ranger 1 session finie ? :', question)
+        self.assertIn(f'#{B}', question)
+        self.assertIn('ouverte par toi, rien d\'ouvert', question)
+        self.assertIn(f'confirmer --ids {B}', question)
+        self.assertIn('dans 7 jours', question)
+        self.assertNotIn(f'#{A}', question)
+
+    def test_question_once_a_day_then_seven_days_of_peace(self):
+        self.assertIn(f'#{B}', self.proposer())
+        t = self.proposer(maintenant=NOW + 2 * 3600)          # next hourly pass: A again, no question
+        self.assertNotIn(f'#{B}', t)
+        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
+                                           calcule=NOW + 86400 - 60))
+        self.assertNotIn(f'#{B}', self.proposer(maintenant=NOW + 86400))   # kept by the PM: 7 days
+        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
+                                           calcule=NOW + 8 * 86400 - 60))
+        self.assertIn(f'#{B}', self.proposer(maintenant=NOW + 8 * 86400))
+
+    def test_a_suite_is_named_in_the_question(self):
+        calcul = json.loads((self.parc_dir / 'rangement.json').read_text())
+        calcul['a_ranger'][1]['demander'] = 'son dernier message annonçait une suite (« reste à jouer avec toi »)'
+        calcul['a_ranger'][1]['raison'] = 'lancée par « Beta · Passe », rapport rendu, rien à trancher'
+        self.ecrire('rangement.json', calcul)
+        t = self.proposer()
+        self.assertIn('annonçait une suite (« reste à jouer avec toi »)', t)
+        self.assertIn("vérifie qu'elle est jouée ou abandonnée", t)
+
+    def test_the_question_passes_the_format_check(self):
+        liste = [{'id': i, 'titre': 'Alpha · Une tâche', 'raison': 'ouverte par toi', 'inactif': 40 * 3600,
+                  'demander': 'ouverte par toi'} for i in (A, B)]
+        msg = 'Fait.\n\nÀ trancher\n\n' + rg.question(liste).replace('Qn', 'Q7')
+        items = [it for it in parc.a_trancher(msg)[0] if it.get('num')]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(fq.ecarts(parc, items[0]), [])
+
+
 class Confirmer(Base):
     def test_notes_the_sessions_in_ranger_json_like_the_button(self):
         r = rg.confirmer(NOW)

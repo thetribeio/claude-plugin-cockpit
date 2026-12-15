@@ -52,10 +52,14 @@ class Verdict(unittest.TestCase):
     def test_marked_session_without_mother_is_archived(self):
         self.assertTrue(self.juge(parent=None, parent_titre=None, jetable=True)[0])
 
-    def test_never_a_dialogue_session(self):
-        ok, why = self.juge(parent=None, parent_titre=None, jetable=False)
-        self.assertFalse(ok)
-        self.assertIn('dialogue', why)
+    def test_a_session_the_pm_opened_is_only_put_to_him(self):
+        # PM, Q3, 2026-12-15: rangeable with the same guards, after 24 h, and only ever as a question.
+        f = finie(parent=None, parent_titre=None, jetable=False, humains=1, repondu=True)
+        ok, why = rg.juger(f, 2, NOW, parc)
+        self.assertTrue(ok)
+        self.assertIn('ouverte par toi', why)
+        self.assertEqual(rg.motif_question(f), 'ouverte par toi')
+        self.assertFalse(rg.juger(dict(f, activite=NOW - 10 * 3600), 2, NOW, parc)[0])   # 24 h for those
 
     def test_daughter_where_claude_answered_the_pm_last_is_archived(self):
         self.assertTrue(self.juge(humains=3, repondu=True)[0])
@@ -71,15 +75,19 @@ class Verdict(unittest.TestCase):
                    {'titre': '📬 Alpha'}, {'texte': 'Encore à faire : relire.'}, {'etat': 'main'}):
             self.assertFalse(self.juge(humains=2, repondu=True, **kw)[0], kw)
 
-    def test_never_a_marked_session_the_pm_wrote_in(self):
-        ok, why = self.juge(parent=None, parent_titre=None, jetable=True, humains=1, repondu=True)
-        self.assertFalse(ok)
-        self.assertIn('dialogue', why)
+    def test_a_marked_session_the_pm_wrote_in_is_asked_like_his_own(self):
+        f = finie(parent=None, parent_titre=None, jetable=True, humains=1, repondu=True)
+        self.assertTrue(self.juge(parent=None, parent_titre=None, jetable=True, humains=1, repondu=True)[0])
+        self.assertEqual(rg.motif_question(f), 'ouverte par toi')
+        self.assertEqual(rg.motif_question(finie(parent=None, parent_titre=None, jetable=True)), '')
 
-    def test_never_a_session_the_pm_opened_even_answered(self):
-        ok, why = self.juge(parent=None, parent_titre=None, humains=4, repondu=True)
+    def test_a_session_the_pm_opened_never_moves_while_his_message_waits(self):
+        ok, why = self.juge(parent=None, parent_titre=None, humains=4, repondu=False)
         self.assertFalse(ok)
-        self.assertIn('dialogue', why)
+        self.assertIn('attend la réponse', why)
+
+    def test_daughter_never_goes_without_asking(self):
+        self.assertEqual(rg.motif_question(finie()), '')
 
     def test_never_a_mailbox_title(self):
         self.assertFalse(self.juge(titre='📬 Alpha · Boîte')[0])
@@ -468,6 +476,56 @@ class Wiring(unittest.TestCase):
         src = (ROOT / 'hooks' / 'rangement.py').read_text(encoding='utf-8')
         self.assertNotIn("'settings.json'", src)
         self.assertNotIn('CLAUDE_SETTINGS', src)
+
+
+PASSE = ("J'ai fait tout ce qui se joue seul sur le Mac, et le plan de ta passe manuelle est écrit. La suppression de "
+        "compte reste à jouer avec toi.\n\n**Ton plan, en quatre blocs :**\n- **C, comptes jetables à créer ensemble :** "
+        "envoi du signalement (lundi 14 après 8h).\n\nRien à faire de ton côté.")
+
+
+class SuiteAnnoncee(unittest.TestCase):
+    """PM, Q1, 2026-12-15: « travail fini », not « tour fini ». Made-up texts shaped like the real ones."""
+
+    def test_the_recette_pass_is_kept_despite_rien_a_faire(self):
+        ok, why = rg.juger(finie(texte=PASSE), H, NOW, parc)
+        self.assertFalse(ok)
+        self.assertIn('annonce une suite', why)
+        self.assertIn('7 jours', why)
+
+    def test_after_seven_days_it_is_only_put_to_the_pm(self):
+        f = finie(texte=PASSE, activite=NOW - 8 * 86400)
+        self.assertTrue(rg.juger(f, H, NOW, parc)[0])
+        self.assertIn('annonçait une suite', rg.motif_question(f))
+
+    def test_announced_suites_seen_on_real_messages(self):
+        for t in ('Si elle confirme 252 €, je la reporte dans la FSP.\n\nRien à faire de ton côté.',
+                  'Les trois doublons restent à trancher.\n\nRien à faire de ton côté.',
+                  'Dis-moi « vérifie l\'ingestion » après le prochain passage.\n\nRien à faire de ton côté.',
+                  'Les prochains relevés sont prévus mi-février.\n\nRien à faire de ton côté.',
+                  'À la clôture, je le ferai à la prochaine passe.',
+                  'Cette dernière question reste à poser au client.',
+                  'Android : pas encore commencé.\n\nRien à faire de ton côté.'):
+            self.assertTrue(rg.suite_annoncee(t), t)
+
+    def test_the_suite_is_quoted_readably(self):
+        self.assertEqual(rg.suite_annoncee('Fait. Dis-moi « vérifie l\'ingestion » après le passage.'),
+                         "Dis-moi vérifie l'ingestion après le passage")
+        self.assertEqual(rg.suite_annoncee('Trois doublons restent à trancher.'), 'restent à trancher')
+
+    def test_finished_messages_are_not_suites(self):
+        for t in ('C\'est transmis à la session des conflits. Rien d\'autre à faire de ton côté.',
+                  'La trame est prête pour lundi à 10 h 30.\n\nRien à faire de ton côté.',
+                  'On l\'ajustera dans l\'ensemble du lot.\n\nRien à faire de ton côté.',
+                  'Cette session a fini son rôle. Je peux l\'archiver quand tu veux.\n\nRien à faire de ton côté.',
+                  'Possible ensuite : relever la coupe des libellés.\n\nRien à faire de ton côté.'):
+            self.assertEqual(rg.suite_annoncee(t), '', t)
+
+    def test_a_daughter_with_a_suite_keeps_her_mother(self):
+        fille = finie(texte=PASSE)
+        self.assertFalse(rg.juger_sans_dossier(fille, H, NOW, parc))
+        fille_vieille = finie(texte=PASSE, activite=NOW - 8 * 86400)
+        self.assertFalse(rg.juger_sans_dossier(fille_vieille, H, NOW, parc))   # asked, not gone: mother waits
+        self.assertTrue(rg.juger_sans_dossier(finie(), H, NOW, parc))
 
 
 if __name__ == '__main__':
