@@ -556,6 +556,67 @@ class QuestionPoseeAilleurs(unittest.TestCase):
         t = f'À trancher\n- Q2 · Plan : réponds dans [Alpha · Plan](#{AUTRE}).'
         self.assertFalse(self.juge(t, carte=True))
 
+class VieilleQuestionEtFilRouge(unittest.TestCase):
+    """PM, Q4 and Q5, 2026-12-16."""
+
+    Q = 'Fait.\n\n## À trancher\n\nQ3 · Valider la note ? : tu la relis.\n1) **Oui** (recommandé) : telle quelle.\n2) **Non** : je reprends.'
+
+    def test_a_question_is_put_to_the_pm_after_14_days(self):
+        jeune = finie(texte=self.Q, activite=NOW - 13 * 86400)
+        self.assertFalse(rg.juger(jeune, H, NOW, parc)[0])
+        vieille = dict(jeune, activite=NOW - 15 * 86400, au_tableau=True)
+        self.assertTrue(rg.juger(vieille, H, NOW, parc)[0])
+        motif = rg.motif_question(vieille, NOW, parc)
+        self.assertTrue(motif.startswith('sa question'))
+        self.assertIn('Valider la note', motif)
+
+    def test_a_daughter_with_an_old_question_still_keeps_its_mother(self):
+        f = finie(texte=self.Q, activite=NOW - 15 * 86400)
+        self.assertFalse(rg.juger_sans_dossier(f, H, NOW, parc))
+
+    def test_the_question_says_an_answer_is_awaited(self):
+        f = finie(texte=self.Q, activite=NOW - 15 * 86400)
+        _, raison = rg.juger(f, H, NOW, parc)
+        s = {'id': 'local_aaaa', 'titre': 'Alpha', 'raison': raison, 'inactif': 15 * 86400,
+             'demander': rg.motif_question(f, NOW, parc)}
+        for liste in ([s], [s, dict(s, id='local_bbbb')]):
+            t = rg.question(liste)
+            self.assertNotIn("n'attend pas de réponse", t)
+            self.assertNotIn("aucune n'attend", t)
+            self.assertEqual(t.count('Valider la note'), len(liste))
+
+    def test_an_unnumbered_question_is_recalled_too(self):
+        f = finie(texte='La note est prête.\n\nTu veux que je la range au Studio ?', activite=NOW - 15 * 86400)
+        self.assertIn('Tu veux que je la range au Studio ?', rg.motif_question(f, NOW, parc))
+
+    def pm(self, jours, age, **kw):
+        return finie(parent=None, parent_titre=None, humains=6, jours_pm=jours, activite=NOW - age * 86400, **kw)
+
+    def test_a_precise_task_of_the_pm_goes_alone_after_7_days(self):
+        self.assertFalse(rg.juger(self.pm(3, 6), H, NOW, parc)[0])
+        f = self.pm(3, 8)
+        self.assertTrue(rg.juger(f, H, NOW, parc)[0])
+        self.assertEqual(rg.motif_question(f, NOW, parc), '')
+
+    def test_a_main_thread_is_only_put_to_him(self):
+        for f in (self.pm(4, 8), self.pm(1, 8, fil_rouge=True), finie(jours_pm=5, humains=9)):
+            self.assertTrue(rg.juger(f, H, NOW, parc)[0])
+            self.assertTrue(rg.motif_question(f, NOW, parc).startswith('fil rouge'))
+
+    def test_unknown_days_are_a_doubt(self):
+        self.assertEqual(rg.motif_question(self.pm(None, 8), NOW, parc), 'ouverte par toi')
+
+    def test_the_days_the_pm_wrote_on_are_counted_once_each(self):
+        def m(t):
+            return {'type': 'user', 'origin': {'kind': 'human'}, 'timestamp': t, 'message': {'content': 'ok'}}
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d) / 't.jsonl'
+            p.write_text('\n'.join(json.dumps(m(t)) for t in (
+                '2026-12-01T10:00:00Z', '2026-12-01T12:00:00Z', '2026-12-03T12:00:00Z')))
+            jours = set()
+            self.assertEqual(rg.humains_et_marqueur(str(p), parc, jours)[0], 3)
+            self.assertEqual(len(jours), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -179,9 +179,8 @@ class Releve(unittest.TestCase):
         self.session(ICI, FINI + '\n\n**À trancher**\n\nQ3 · Envoi : je propose lundi ? 1) lundi 2) mardi', 20 * 86400)
         r = self.releve()
         self.assertTrue(r[FILLE][0], r[FILLE])
-        self.assertFalse(r[ICI][0])
-        self.assertIn('question', r[ICI][1])
-        self.assertNotIn('doute', r[ICI][1])
+        self.assertTrue(r[ICI][0])      # 20 days without an answer: put to the PM, never archived alone (Q4, 2026-12-16)
+        self.assertIn('sa question', r[ICI][1])
 
     def git(self, *a, cwd):
         subprocess.run(['git', '-C', str(cwd), '-c', 'user.name=t', '-c', 'user.email=t@t', *a], check=True,

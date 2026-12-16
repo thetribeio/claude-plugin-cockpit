@@ -11,8 +11,9 @@
 The list is computed without a model, from the app's session cards and the transcripts (parc.py). A session is
 archived only when ALL of these hold; the first one that fails is the reason it stays:
   - it was started by another session (`spawnedFrom`), or its brief carries the marker « [jetable] »; since 0.1.7 a
-    session the PM opened himself is judged the same way after 24 h idle, but only ever put to him as a question
-    (PM, Q3, 2026-12-15);
+    session the PM opened himself is judged the same way; since 0.1.9 a precise task goes without asking after 7 idle
+    days, a main thread (he wrote in it on 4 different days or more) is only ever put to him, after 24 h (PM, Q5,
+    2026-12-16);
   - its title does not start with « 📬 », it is not pinned, not exempted in the app; moved to the top level
     (`lineageDetached`, « fil rouge ») or not, a session started by another one follows the same rule (PM, 2026-11-30);
   - the PM never wrote in it, or, for a session started by another one, Claude answered his last message after it
@@ -22,6 +23,8 @@ archived only when ALL of these hold; the first one that fails is the reason it 
     « Rien à faire de ton côté » (or « Rien d'autre à faire de ton côté ») prevails over the app's summary
     (`needs_action`), the priority of its words and its line on the board (PM, 2026-11-30: he answers in the session
     that asks him, nothing is sent back to the mother); an open question, a menu or a card still keeps it;
+  - a question left unanswered for 14 days no longer hides the session: it is put to the PM with what it asked, never
+    archived without asking (PM, Q4, 2026-12-16);
   - its last message announces no suite (« reste à jouer avec toi », « je le ferai à la prochaine passe »,
     « mi-février », SUITE_MOTS), even when it ends with « Rien à faire de ton côté »: such a session is kept 7 days, then
     only put to the PM as a question, and its mother waits for it (PM, Q1, 2026-12-15: « travail fini », not « tour
@@ -57,6 +60,7 @@ rangement off` (`"rangement_auto": false`), and silent once Mon Studio is disabl
 ~/.claude/settings.json.
 """
 import argparse
+import datetime
 import importlib.util
 import json
 import os
@@ -103,6 +107,9 @@ SUITE_MOTS = re.compile(
     r"|plan de (?:ta|la) passe|passe manuelle|pas (?:encore )?commencée?s?\b"
     r"|with you\b|i will (?:check|do|send|report)|still to (?:play|run|test))")
 SUITE_JOURS = 7
+QUESTION_JOURS = 14        # days before a session whose question stayed unanswered is put to the PM (PM, Q4, 2026-12-16)
+FIL_ROUGE_JOURS = 4        # a session the PM wrote in on that many different days is a main thread, not a precise task
+TACHE_PM_JOURS = 7         # idle days before a precise task the PM opened goes without asking (PM, Q5, 2026-12-16)
 HEURES_OUVERTE_PM = 24     # idle hours before a session the PM opened is put to him (PM, Q3, 2026-12-15)
 # The closing line of the PM's format (rule 9): the message asks nothing outside its numbered questions. Only the full
 # sentence ending the message counts, with at most « pour l'instant » around it: not under a condition (« Si…, rien à
@@ -245,17 +252,20 @@ def juger(f, heures, maintenant, parc=None):
         return False, {'travaille': 'Claude travaille', 'suspens': 'en suspens (outil, menu ou autorisation)',
                        'erreur': 'arrêtée sur une erreur', 'main': 'un message attend la réponse de Claude'
                        }.get(etat, 'état du tour inconnu : doute')
-    if a_une_question(f, parc):
+    dort = question_dormante(f, maintenant, parc)
+    if not dort and a_une_question(f, parc):
         return False, 'question ou action ouverte pour le PM'
     if RESTE_MOTS.search(f.get('texte') or ''):
         return False, 'son dernier message dit qu’il reste du travail'
-    if f.get('au_tableau') and not finit_par_rien_a_faire(f.get('texte')) and not question_ailleurs(f):
+    if f.get('au_tableau') and not dort and not finit_par_rien_a_faire(f.get('texte')) and not question_ailleurs(f):
         return False, 'ligne ouverte au tableau'
     inactif = maintenant - (f.get('activite') or maintenant)
     suite = suite_annoncee(f.get('texte'))
     if suite and inactif < SUITE_JOURS * 86400:
         return False, f'son dernier message annonce une suite (« {suite} ») : gardée {SUITE_JOURS} jours'
-    seuil = max(heures, HEURES_OUVERTE_PM) if ouverte_par_pm(f) else heures
+    seuil = heures
+    if ouverte_par_pm(f):
+        seuil = max(heures, TACHE_PM_JOURS * 24 if tache_du_pm(f) else HEURES_OUVERTE_PM)
     if inactif < seuil * 3600:
         return False, f'active il y a {fmt_h(inactif)} (seuil {fmt_h(seuil * 3600)})'
     if 'epic_attente' in f:
@@ -278,6 +288,8 @@ def juger(f, heures, maintenant, parc=None):
     origine = 'ouverte par toi' if ouverte_par_pm(f) else (
         f"lancée par « {f['parent_titre']} »" if f.get('parent_titre') else (
             'marquée [jetable]' if f.get('jetable') else 'lancée par une autre session'))
+    if dort:
+        return True, f'{origine}, {dort}, inactive depuis {fmt_h(inactif)}'
     return True, f'{origine}, rapport rendu, rien à trancher, inactive depuis {fmt_h(inactif)}'
 
 
@@ -289,6 +301,18 @@ def fmt_h(s):
 def ouverte_par_pm(f):
     """True for a session the PM opened himself, or a « [jetable] » one he went on writing in."""
     return not f.get('parent') and (not f.get('jetable') or (f.get('humains') or 0) > 0)
+
+
+def fil_rouge(f):
+    """True for a session the PM comes back to: he wrote in it on FIL_ROUGE_JOURS different days, or Mon Studio lists it
+    as a main thread. On his 112 open sessions of 2026-12-16 the precise tasks held in 1 to 3 days."""
+    return bool(f.get('fil_rouge')) or (f.get('jours_pm') or 0) >= FIL_ROUGE_JOURS
+
+
+def tache_du_pm(f):
+    """True for a precise task the PM opened himself: it goes without asking once finished, a main thread never does
+    (PM, Q5, 2026-12-16). Unknown days are a doubt, so not a task."""
+    return ouverte_par_pm(f) and f.get('jours_pm') is not None and not fil_rouge(f)
 
 
 def suite_annoncee(texte):
@@ -306,24 +330,64 @@ def suite_annoncee(texte):
     return bout or ' '.join(m.group(0).split())
 
 
-def motif_question(f):
+def court(t, n=90):
+    t = ' '.join(re.sub(r'[*_`«»#]', ' ', re.sub(r'\]\([^)]*\)', ' ', str(t or '').replace('[', ' '))).split())
+    return t if len(t) <= n else t[:n].rsplit(' ', 1)[0] + '…'
+
+
+def ce_qui_attend(texte):
+    """The sentence of an unnumbered message that asks the PM something: its last question, else the line of the words
+    that ask (« dis-moi », « tes gestes »); '' when there is none."""
+    phrases = [p.strip() for p in re.split(r'(?<=[.!?])\s+|\n+', texte or '') if p.strip()]
+    demandes = [p for p in phrases if re.sub(r'[\s*_`)»"]+$', '', p).endswith('?')]
+    if not demandes:
+        demandes = [p for p in phrases if len(p) > 15 and (QUESTION_MOTS.search(p) or GESTES_MOTS.search(p))]
+    return court(demandes[-1]) if demandes else ''
+
+
+def question_dormante(f, maintenant, parc=None):
+    """What a session has been asking the PM for QUESTION_JOURS days without an answer, or ''. Such a session is never
+    archived without asking; the daily question reminds him what it wanted (PM, Q4, 2026-12-16)."""
+    if maintenant - (f.get('activite') or maintenant) < QUESTION_JOURS * 86400 or not a_une_question(f, parc):
+        return ''
+    titres = []
+    if parc is not None and f.get('texte'):
+        numerotees, _ = parc.a_trancher(f['texte'])
+        titres = [' '.join(re.sub(r'[*_`«»]', ' ', str(q.get('titre') or '')).split()) for q in numerotees]
+        titres = [t for t in titres if t]
+    if not titres:
+        rappel = ce_qui_attend(f.get('texte')) or court(f.get('besoin_texte'))
+        return 'sa question ou le geste demandé est resté sans réponse' + (f' (« {rappel} »)' if rappel else '')
+    titre = court(titres[0])
+    n = len(titres) - 1
+    return f"sa question est restée sans réponse (« {titre} »" + (
+        f", et {n} autre{'s' if n > 1 else ''}" if n else '') + ')'
+
+
+def motif_question(f, maintenant=None, parc=None):
     """'' when the session may go without asking; otherwise why it is only ever put to the PM as a question
     (PM, Q1 and Q3, 2026-12-15)."""
+    dort = question_dormante(f, maintenant, parc) if maintenant is not None else ''
+    if dort:
+        return dort
     suite = suite_annoncee(f.get('texte'))
     if suite:
         return f'son dernier message annonçait une suite (« {suite} »)'
-    if ouverte_par_pm(f):
+    if fil_rouge(f):
+        return 'fil rouge, tu y es revenu plusieurs jours'
+    if ouverte_par_pm(f) and not tache_du_pm(f):
         return 'ouverte par toi'
     return ''
 
 
 # --- the facts, from the app's cards and the transcripts ----------------------------------------------------------
 
-def humains_et_marqueur(chemin, parc):
+def humains_et_marqueur(chemin, parc, jours=None):
     """(messages typed by the PM, brief carries the marker, Claude answered the PM's last message after it), or
     (None, False, False) when the transcript is unreadable.
     The first message is the brief: written by the session that started this one (origin not « human »), or pasted
-    by the PM when it carries the marker. Any other human message is the PM talking to the session."""
+    by the PM when it carries the marker. Any other human message is the PM talking to the session. `jours`: a set that
+    receives the days the PM wrote on (his local dates)."""
     humains, premier, marque, repondu = 0, True, False, True
     try:
         with open(chemin, encoding='utf-8') as fh:
@@ -352,9 +416,20 @@ def humains_et_marqueur(chemin, parc):
                 if (o.get('origin') or {}).get('kind') == 'human' and texte.strip():
                     humains += 1
                     repondu = False
+                    if jours is not None:
+                        jours.add(jour_local(o.get('timestamp')))
     except OSError:
         return None, False, False
     return humains, marque, repondu
+
+
+def jour_local(horodatage):
+    """The local date of a transcript timestamp; itself when unreadable (it then counts as a day of its own)."""
+    try:
+        d = datetime.datetime.fromisoformat(str(horodatage).replace('Z', '+00:00'))
+        return d.astimezone().date().isoformat()
+    except ValueError:
+        return str(horodatage)
 
 
 def _chaines(o):
@@ -459,15 +534,33 @@ def dossier_sale(chemin):
     return bool(r.stdout.strip())
 
 
+ARCHIVEE = re.compile(r'(?<!\\)"isArchived"\s*:\s*true')
+
+
 def cartes_brutes(parc):
     """sessionId → the app's card (the raw JSON), open sessions only."""
     sortie = {}
     for dossier in parc.dossiers_app():
         for chemin in dossier.glob('local_*.json'):
-            o = lire_json(chemin)
+            try:   # cards weigh megabytes: an archived one is set aside before it is parsed
+                brut = chemin.read_text(encoding='utf-8')
+                o = None if ARCHIVEE.search(brut) else json.loads(brut)
+            except (OSError, ValueError):
+                continue
             if isinstance(o, dict) and o.get('sessionId') and not o.get('isArchived'):
                 sortie[o['sessionId']] = o
     return sortie
+
+
+def fils_declares(parc, cache):
+    """The sessions Mon Studio holds as main threads by name: its local list and the « piliers » of the foremen."""
+    sources = lire_json(parc.FILS_ROUGES, [])
+    sources = list(sources) if isinstance(sources, list) else []
+    try:
+        sources += [x for c in parc.chantiers_actifs(parc.fiches(cache)) for x in (c.get('piliers') or [])]
+    except Exception:   # noqa: BLE001 (an unreadable mirror never breaks the list)
+        pass
+    return {x.get('sessionId') if isinstance(x, dict) else x for x in sources if isinstance(x, (dict, str))}
 
 
 def releve(maintenant, parc=None):
@@ -493,6 +586,7 @@ def releve(maintenant, parc=None):
         mere = (o.get('spawnedFrom') or {}).get('sessionId')
         if mere:
             filles.setdefault(mere, []).append(sid)
+    rouges = fils_declares(parc, cache)
     faits_de = {}
     for sid, o in cartes.items():
         if o.get('scheduledTaskId'):
@@ -501,7 +595,8 @@ def releve(maintenant, parc=None):
         chemin = s.get('chemin') or index.get(o.get('cliSessionId') or '')
         if not s and chemin:
             s = tour_hors_page(parc, chemin, cache, maintenant)
-        humains, marque, repondu = humains_et_marqueur(chemin, parc) if chemin else (None, False, False)
+        jours = set()
+        humains, marque, repondu = humains_et_marqueur(chemin, parc, jours) if chemin else (None, False, False)
         mere = (o.get('spawnedFrom') or {}).get('sessionId')
         wt = o.get('worktreePath')
         resume = o.get('postTurnSummary') or {}
@@ -513,10 +608,11 @@ def releve(maintenant, parc=None):
             'etat': s.get('etat') if s else None, 'texte': s.get('texte') or '', 'prio': s.get('prio'),
             'carte': bool(s.get('carte')), 'encadre': bool(s.get('encadre')),
             'besoin': bool((resume.get('needs_action') or '').strip()) if isinstance(resume, dict) else False,
+            'besoin_texte': (resume.get('needs_action') or '') if isinstance(resume, dict) else '',
             'au_tableau': sid in au_tableau,
             'activite': max((o.get('lastActivityAt') or 0) / 1000, s.get('derniere') or 0),
             'worktree': wt, 'cwd': o.get('cwd'), 'chemin': chemin,
-            'ouvertes': set(cartes),
+            'ouvertes': set(cartes), 'jours_pm': len(jours) if humains is not None else None, 'fil_rouge': sid in rouges,
             'dossier_partage': bool(wt) and len(dossiers.get(os.path.normpath(wt), set()) - {sid}) > 0,
         }
     sortie = []
@@ -558,7 +654,7 @@ def juger_sans_dossier(f, heures, maintenant, parc):
     """A daughter is « en route » unless she would be archived herself without asking (folder aside): one whose last
     message announces a suite keeps her mother too (a recette pass, 2026-12-12)."""
     return juger(dict(f, dossier_sale=False, filles_en_route=False), heures, maintenant, parc)[0] and not \
-        motif_question(f)
+        motif_question(f, maintenant, parc)
 
 
 # --- the three commands ---------------------------------------------------------------------------------------
@@ -585,8 +681,9 @@ def calculer(maintenant=None):
     a_ranger = []
     if allume:
         a_ranger = [dict({'id': f['id'], 'titre': f['titre'], 'raison': pourquoi},
-                         **({'demander': motif_question(f)} if motif_question(f) else {}))
-                    for f, ok, pourquoi in releve(maintenant, parc) if ok]
+                         **({'demander': motif} if motif else {}))
+                    for f, ok, pourquoi in releve(maintenant, parc) if ok
+                    for motif in [motif_question(f, maintenant, parc)]]
     ecrire_atomique(OUT, {'calcule': maintenant, 'heures': heures, 'allume': allume, 'a_ranger': a_ranger,
                           'rangees': rangees})
     return a_ranger
@@ -701,15 +798,17 @@ def depuis(secondes):
 
 def raison_en_clair(raison, inactif, demander=''):
     """The reason of rangement.json, said for the PM: who started it, what it left, since when it does nothing."""
-    origine = (raison or '').split(', rapport rendu')[0].strip()
+    origine = re.split(r', (?:rapport rendu|sa question )', raison or '')[0].strip()
     if origine.startswith('ouverte par toi'):
         origine = 'ouverte par toi'
     elif origine.startswith('marquée'):
         origine = 'lancée comme une tâche ponctuelle (« [jetable] »)'
     elif not origine.startswith('lancée par'):
         origine = 'lancée par une autre session'
-    if demander.startswith('son dernier message'):
+    if demander.startswith(('son dernier message', 'sa question')):
         return f"{origine}, {demander}, sans activité depuis {depuis(inactif)}"
+    if demander.startswith('fil rouge'):
+        return f"{origine}, {demander}, rien d'ouvert, sans activité depuis {depuis(inactif)}"
     if origine == 'ouverte par toi':
         return f"{origine}, rien d'ouvert, sans activité depuis {depuis(inactif)}"
     return f"{origine}, a rendu son rapport, sans activité depuis {depuis(inactif)}"
@@ -731,7 +830,7 @@ def a_proposer(entree, maintenant):
     and those to put to the PM as a question today ([{'id', 'titre', 'raison', 'inactif', 'demander'}]). Both empty
     when nothing is due: not in the desktop app, off, a message that is not the PM's, a session started by another
     one, a list too old, or no session still open and idle since the list was computed.
-    Since 0.1.7 (PM, Q1 and Q3, 2026-12-15) a session the PM opened, or whose last message announces a suite, carries
+    A main thread, a question without an answer for 14 days, or a last message that announces a suite, carries
     `demander`: never archived without asking, put to the PM once a day, then left alone RANGER_JOURS days."""
     rien = {'sans': [], 'question': []}
     hote = (os.environ.get('CLAUDE_CODE_HOST_SESSION_ID') or '').strip()
@@ -801,13 +900,18 @@ def question(liste):
     x = depuis(min(s['inactif'] for s in liste))
     mixte = any(s.get('demander') for s in liste)
     suite = any((s.get('demander') or '').startswith('son dernier message') for s in liste)
+    dort = sum((s.get('demander') or '').startswith('sa question') for s in liste)
+    attente = ("n'attend pas de réponse de ta part" if n == 1 else "aucune n'attend de réponse de ta part") if not dort \
+        else ("attend une réponse de toi depuis : la ranger, c'est laisser tomber sa question" if n == 1 else
+              f"{dort} attend{'ent' if dort > 1 else ''} une réponse de toi depuis plus de {QUESTION_JOURS} jours : "
+              "les ranger, c'est laisser tomber leurs questions")
     verifier = (" Pour celle dont le dernier message annonçait une suite, vérifie qu'elle est jouée ou abandonnée."
                 if n == 1 else " Pour celles dont le dernier message annonçait une suite, vérifie qu'elle est jouée "
                 "ou abandonnée.") if suite else ''
     if n == 1:
-        titre = 'Ranger 1 session finie ?'
+        titre = 'Ranger 1 session finie ?' if not dort else 'Ranger 1 session en attente de toi ?'
         if mixte:
-            corps = (f"Cette session ne fait plus rien depuis {x} et n'attend pas de réponse de ta part.{verifier} On "
+            corps = (f"Cette session ne fait plus rien depuis {x} et {attente}.{verifier} On "
                      "l'archive pour alléger ta liste ? Elle reste récupérable dans les archivées.")
         else:
             corps = (f"Cette session a été lancée par moi (ou par une autre session), elle ne fait plus rien depuis {x}, "
@@ -817,10 +921,10 @@ def question(liste):
         dit_oui, dit_non = "je l'archive maintenant", 'elle reste dans ta liste, je te reposerai la question ' + (
             f'dans {RANGER_JOURS} jours' if mixte else 'demain')
     else:
-        titre = f'Ranger {n} sessions finies ?'
+        titre = f'Ranger {n} sessions finies ?' if not dort else f'Ranger {n} sessions finies ou dormantes ?'
         if mixte:
-            corps = (f"Ces {n} sessions ne font plus rien depuis {x} au moins, aucune n'attend de réponse de ta "
-                     f"part.{verifier} On les archive pour alléger ta liste ? Tu peux n'en garder que certaines. Elles "
+            corps = (f"Ces {n} sessions ne font plus rien depuis {x} au moins, {attente}.{verifier} "
+                     "On les archive pour alléger ta liste ? Tu peux n'en garder que certaines. Elles "
                      "restent récupérables dans les archivées.")
         else:
             corps = (f"Ces {n} sessions ont été lancées par moi (ou par d'autres sessions), elles ne font plus rien depuis "

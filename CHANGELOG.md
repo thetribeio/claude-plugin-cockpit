@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9 · 2026-12-16 · les vieilles questions ressortent, les tâches finies partent seules
+
+- Une session dont la question attend ta réponse depuis 14 jours t'est proposée au rangement du jour, avec ce qu'elle te demandait. Jamais rangée sans ton accord.
+- Une session que tu as ouverte pour une tâche précise part sans demander une fois finie, après 7 jours sans activité. Un fil rouge (tu y as écrit au moins 4 jours différents) reste seulement proposé.
+- Le calcul du rangement commence par les vérifications rapides : il occupe moins longtemps l'ordinateur.
+
 ## 0.1.8 · 2026-12-16 · les sous-sessions finies ne restent plus bloquées à tort
 
 - Vérification du code avant de ranger : une ligne du journal des versions, un numéro de version ou la description des mécanismes, réécrits à chaque version, ne retiennent plus une session dont tout le reste est livré. Une branche contenue dans une version publiée passe aussi.

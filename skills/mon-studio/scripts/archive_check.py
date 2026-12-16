@@ -145,7 +145,10 @@ def check(repo, wt):
         return out
 
     best, landed, too_many = None, None, False
-    commits = git(repo, 'rev-list', '--reverse', f'{base}..{main}').splitlines() if added else []
+    # The quick answers first: walking main reads every file of the branch at every commit (minutes on a busy Mac).
+    installed = bool(added) and not publiee and not missing_installed()
+    commits = (git(repo, 'rev-list', '--reverse', f'{base}..{main}').splitlines()
+               if added and not publiee and not installed else [])
     if len(commits) > MAX_COMMITS:
         commits, too_many = commits[-MAX_COMMITS:], True
     for commit in commits:
@@ -155,9 +158,8 @@ def check(repo, wt):
             break
         if best is None or len(m) < len(best):
             best = m
-    if added and landed is None and best is None:
+    if added and landed is None and best is None and not publiee and not installed:
         best = missing_at(main)   # main has no commit since the branch left it: nothing of the branch is there
-    installed = bool(added) and landed is None and not missing_installed()
     print(f'== {name} (branche {branch}, {tip[:7]}, main = {main})')
     print(f'   changements non commités : {len(dirty)}')
     for l in dirty[:5]:
