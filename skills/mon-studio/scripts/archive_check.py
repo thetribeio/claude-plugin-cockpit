@@ -10,6 +10,10 @@ Archiving removes the session's working folder, not its branch. For each worktre
   3. or all those lines are in the installed cockpit (the running plugin folder or the local catalogue): the PM
      installs from there, not from main. A branch with no common ancestor with main takes the one it has with
      origin/main or partage/main; with none at all the check cannot decide (exit 2).
+  4. or the branch itself is contained in a published version (`integration/<v>`, with its `publication/<v>`).
+Release bookkeeping (changelog, version number, the description of hooks.json) is rewritten at every release: those
+lines alone never keep a branch whose other lines all landed (PM, 2026-12-16: finished sub-sessions stayed for weeks
+over one changelog title). A branch that holds nothing else is still checked in full.
 A branch whose lines never all reached main is listed with the lines missing: it was either dropped by a decision
 traced somewhere (look for it), or it must not be archived. A folder that is not a git repository
 has nothing to check here. Used by hooks/rangement.py (`confirmer`) just before a session is archived: a worktree that fails is kept.
@@ -39,6 +43,26 @@ def installed_dirs():
     else:
         dirs = [pathlib.Path(__file__).resolve().parents[3], HOME_CATALOGUE]   # the running plugin, then the catalogue
     return [d for d in dirs if d.is_dir()]
+
+
+def intendance(path, line):
+    """True for a line of release bookkeeping, rewritten when branches are gathered into a version."""
+    name = path.rsplit('/', 1)[-1]
+    text = line.strip()
+    return (name == 'CHANGELOG.md' or (name in ('plugin.json', 'marketplace.json', 'package.json')
+                                       and text.startswith('"version":'))
+            or (name == 'hooks.json' and text.startswith('"description":')))
+
+
+def version_publiee(repo, tip):
+    """The published version that contains this commit (`integration/<v>` with a `publication/<v>`), or ''."""
+    refs = git(repo, 'for-each-ref', '--contains', tip, '--format=%(refname:short)', 'refs/heads/integration',
+               check=False).split()
+    for ref in refs:
+        v = ref.split('/', 1)[1]
+        if git(repo, 'rev-parse', '--verify', '--quiet', f'refs/heads/publication/{v}', check=False).strip():
+            return v
+    return ''
 
 
 class NotGit(Exception):
@@ -91,6 +115,11 @@ def check(repo, wt):
                  if l.startswith('+') and not l.startswith('+++') and l[1:].strip()]
         if lines:
             added[path] = lines
+    utiles = {p: [l for l in ls if not intendance(p, l)] for p, ls in added.items()}
+    utiles = {p: ls for p, ls in utiles.items() if ls}
+    if utiles:
+        added = utiles
+    publiee = version_publiee(repo, tip) if added else ''
 
     def missing_at(commit):
         out = []
@@ -137,6 +166,8 @@ def check(repo, wt):
         print('   la branche est déjà dans l\'historique de main (aucun commit à elle seule)')
     elif not added:
         print('   la branche n\'apporte aucune ligne')
+    elif publiee:
+        print(f'   toute la branche est dans la version publiée {publiee}')
     elif landed:
         print(f'   toute la branche est entrée dans main en {git(repo, "log", "-1", "--format=%h %s", landed).strip()}')
     elif installed:
@@ -146,7 +177,7 @@ def check(repo, wt):
               + (f' (seuls les {MAX_COMMITS} derniers commits de main ont été regardés)' if too_many else ''))
         for path, text in (best or [])[:8]:
             print(f'     {path} : {text[:110]}')
-    return not dirty and (not added or landed is not None or installed)
+    return not dirty and (not added or landed is not None or installed or bool(publiee))
 
 
 if __name__ == '__main__':

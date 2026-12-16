@@ -527,6 +527,35 @@ class SuiteAnnoncee(unittest.TestCase):
         self.assertFalse(rg.juger_sans_dossier(fille_vieille, H, NOW, parc))   # asked, not gone: mother waits
         self.assertTrue(rg.juger_sans_dossier(finie(), H, NOW, parc))
 
+AUTRE = 'local_00000000-0000-0000-0000-0000000000c3'
+
+
+class QuestionPoseeAilleurs(unittest.TestCase):
+    """PM, 2026-12-16: a session that only sends him to another open session to answer has nothing left itself."""
+
+    def juge(self, texte, **kw):
+        return rg.juger(finie(texte=texte, ouvertes={AUTRE, 'local_aaaa'}, **kw), H, NOW, parc)[0]
+
+    def test_a_relay_is_finished(self):
+        for t in (f'Fait.\n\n**À trancher**\n- Q22 · Valider les tickets : à lire et à répondre dans [Alpha · Pilote](#{AUTRE}).',
+                  f"Fait.\n\n**Encore ouvert** dans [Alpha · Plan](#{AUTRE}) : Q56 et Q58. C'est là qu'il faut répondre.",
+                  f'Fait.\n\nEncore ouvert : Q13 · Documents partis (posée dans [Alpha · Plan](#{AUTRE})).'):
+            self.assertTrue(self.juge(t, besoin=True, prio=1, au_tableau=True), t)
+
+    def test_any_question_of_its_own_keeps_it(self):
+        lien = f'[Alpha · Plan](#{AUTRE})'
+        for t in (f'À trancher\n- Q1 · Envoyer le mail : tu le relis.\n- Q2 · Plan : réponds dans {lien}.',
+                  f'À trancher\n\nQ7 · Valider ? : réponds dans {lien}.\n1) **Là-bas** : oui.\n2) **Ici** : dis-moi ok.',
+                  f'À trancher\n- Q2 · Plan : réponds dans {lien}. Tu valides ?',
+                  f'À trancher\n- Q2 · Plan : voir {lien}.',
+                  'À trancher\n- Q2 · Plan : réponds dans [Beta](#local_fermee).',
+                  f'À trancher\n- Q2 · Plan : réponds dans {lien}.\n\n**Tes gestes**\n- Appeler Alpha.'):
+            self.assertFalse(self.juge(t), t)
+
+    def test_a_card_still_keeps_a_relay(self):
+        t = f'À trancher\n- Q2 · Plan : réponds dans [Alpha · Plan](#{AUTRE}).'
+        self.assertFalse(self.juge(t, carte=True))
+
 
 if __name__ == '__main__':
     unittest.main()

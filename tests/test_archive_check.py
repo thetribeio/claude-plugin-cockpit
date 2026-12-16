@@ -145,6 +145,30 @@ class ArchiveCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn('version installée', r.stdout)
 
+    def test_release_bookkeeping_alone_does_not_keep_a_delivered_branch(self):
+        wt = self.worktree('feat')
+        self.commit(wt, 'trois\n')
+        self.commit(wt, '## Unreleased\n', 'CHANGELOG.md')
+        self.commit(wt, '  "version": "0.3.5",\n', 'plugin.json')
+        self.assertEqual(self.check(wt).returncode, 1)      # the code itself is nowhere yet
+        self.install('trois\n')
+        self.assertEqual(self.check(wt).returncode, 0)
+
+    def test_a_branch_with_only_a_changelog_line_is_checked_in_full(self):
+        wt = self.worktree('feat')
+        self.commit(wt, '## Unreleased\n', 'CHANGELOG.md')
+        self.assertEqual(self.check(wt).returncode, 1)
+
+    def test_a_branch_inside_a_published_version_passes(self):
+        wt = self.worktree('feat')
+        self.commit(wt, 'trois\n')
+        run(self.repo, 'branch', 'integration/0.2.0', 'feat')
+        self.assertEqual(self.check(wt).returncode, 1)      # gathered, not published
+        run(self.repo, 'branch', 'publication/0.2.0', 'main')
+        r = self.check(wt)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn('version publiée 0.2.0', r.stdout)
+
     def test_a_branch_only_partly_installed_is_kept(self):
         wt = self.worktree('feat')
         self.commit(wt, 'trois\n')

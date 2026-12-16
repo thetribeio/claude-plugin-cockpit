@@ -168,6 +168,37 @@ def charger_parc():
 
 # --- the verdict, on plain facts (tested one guard at a time) --------------------------------------------------
 
+BLOC_OUVERT = re.compile(r"(?i)(?:à trancher|a trancher|encore ouvert)\b")
+LIEN_SESSION = re.compile(r"\]\(#(local_[\w-]+)\)")
+RENVOI_MOTS = re.compile(r"(?i)\b(?:réponds|répondre|relises|posée?s?)\b")
+OPTION = re.compile(r"(?m)^\W*\d\)\s")
+
+
+def question_ailleurs(f):
+    """True when all the message leaves open is asked in another session, still open, that it links to (« Q43 : réponds
+    dans [titre](#local_…) »): the PM answers there, this one has nothing left (PM, 2026-12-16). Each question of the
+    block must carry its link and a word that sends him there, and none its own options; any doubt is a question."""
+    texte = f.get('texte') or ''
+    debuts = list(BLOC_OUVERT.finditer(texte))
+    if not debuts:
+        return False
+    bloc = texte[debuts[0].start():]
+    if OPTION.search(bloc) or bloc.rstrip(' *_.)').endswith('?'):
+        return False
+    morceaux = re.split(r'(?m)^(?=\s*(?:[-*•]\s+)?\**[A-Z]{1,2}\d+\b)|^(?=\s*[-•]\s)', bloc)
+    entete, morceaux = morceaux[0], [m for m in morceaux[1:] if m.strip()]
+    if not morceaux:
+        morceaux = [entete]
+    elif len(re.sub(r'\W', '', BLOC_OUVERT.sub('', entete))) > 0:
+        return False
+    ouvertes = f.get('ouvertes') or ()
+    for m in morceaux:
+        liens = LIEN_SESSION.findall(m)
+        if not liens or not RENVOI_MOTS.search(m) or any(l == f.get('id') or l not in ouvertes for l in liens):
+            return False
+    return True
+
+
 def a_une_question(f, parc=None):
     """True when the last message asks the PM something, or anything says an answer is awaited. A message that ends
     with « Rien à faire de ton côté » prevails over the app's summary (`besoin`) and the priority of its words (`prio`):
@@ -175,6 +206,8 @@ def a_une_question(f, parc=None):
     texte = f.get('texte') or ''
     if f.get('carte') or f.get('encadre'):
         return True
+    if not GESTES_MOTS.search(texte) and question_ailleurs(f):
+        return False
     rien = finit_par_rien_a_faire(texte)
     if not rien and (f.get('besoin') or f.get('prio') in (1, 2, 3, 4)):
         return True
@@ -216,7 +249,7 @@ def juger(f, heures, maintenant, parc=None):
         return False, 'question ou action ouverte pour le PM'
     if RESTE_MOTS.search(f.get('texte') or ''):
         return False, 'son dernier message dit qu’il reste du travail'
-    if f.get('au_tableau') and not finit_par_rien_a_faire(f.get('texte')):
+    if f.get('au_tableau') and not finit_par_rien_a_faire(f.get('texte')) and not question_ailleurs(f):
         return False, 'ligne ouverte au tableau'
     inactif = maintenant - (f.get('activite') or maintenant)
     suite = suite_annoncee(f.get('texte'))
@@ -483,6 +516,7 @@ def releve(maintenant, parc=None):
             'au_tableau': sid in au_tableau,
             'activite': max((o.get('lastActivityAt') or 0) / 1000, s.get('derniere') or 0),
             'worktree': wt, 'cwd': o.get('cwd'), 'chemin': chemin,
+            'ouvertes': set(cartes),
             'dossier_partage': bool(wt) and len(dossiers.get(os.path.normpath(wt), set()) - {sid}) > 0,
         }
     sortie = []

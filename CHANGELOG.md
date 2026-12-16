@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 · 2026-12-16 · les sous-sessions finies ne restent plus bloquées à tort
+
+- Vérification du code avant de ranger : une ligne du journal des versions, un numéro de version ou la description des mécanismes, réécrits à chaque version, ne retiennent plus une session dont tout le reste est livré. Une branche contenue dans une version publiée passe aussi.
+- Une session qui te renvoie seulement vers une autre session encore ouverte (« Q43 : réponds dans … ») n'est plus prise pour une question : elle a fini, la question vit dans l'autre. Une question à elle, des options, un encadré ou un geste à faire la gardent.
+
 ## 0.1.7 · 2026-12-15 · le rangement range le travail fini, pas le tour fini
 
 - Une session dont le dernier message annonce une suite (« reste à jouer avec toi », « je le ferai à la prochaine passe », « mi-février », une partie « pas encore commencée ») n'est plus rangée, même s'il finit par « Rien à faire de ton côté » : elle reste 7 jours, puis t'est seulement proposée. La session qui l'a lancée attend avec elle. Cas réel : deux sessions de recette rangées le 12/12 avec une passe manuelle encore à jouer.
