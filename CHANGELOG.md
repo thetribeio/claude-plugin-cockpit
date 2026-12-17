@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 · 2026-12-17 · « Rien à faire de ton côté » est toujours vrai
+
+Le PM cesse de lire une session dès qu'elle dit « Rien à faire de ton côté » : la phrase ne peut plus contredire le message. Effet pour le PM :
+
+- Un message qui finit par cette phrase mais demande quelque chose plus haut (« Tu valides le texte ? », « J'attends ton go ») est renvoyé une fois à la session, qui met la demande sous « À trancher » ou la retire (contrôle de fin de tour, mêmes réglages que « Rien à faire » / « À trancher » : `controle_fin_de_tour`). Le code, les citations et les tableaux ne comptent pas.
+- Le rangement garde une telle session (« question ouverte ») au lieu de l'archiver comme finie.
+
 ## 0.2.0 · 2026-12-17 · les conflits et les questions au client quittent le cockpit
 
 - Les conflits entre les sources d'un Studio et les questions au client sont désormais dans le plugin `conflits` (`/conflits:ouvrir`, `/conflits:questions-client`). Le cockpit n'en porte plus rien : plus d'onglet Conflits dans Mon Studio, plus de ligne « Vérifier les conflits », plus de relecture des conflits dans le point du matin, plus de conflit posé pendant le travail ni d'arrêt avant un envoi dans Jira ou Figma. `/cockpit:conflits`, `/cockpit:conflits-rattrapage` et `/cockpit:questions-client` disparaissent.
