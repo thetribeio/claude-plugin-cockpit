@@ -7,15 +7,13 @@
     python3 matin.py preparer       # pour la tâche du matin : JSON de ce qu'elle n'a pas à lire elle-même, ou « stop »
     python3 matin.py verifier       # pour la vérification : JSON des seuls éléments à vérifier, ou « stop »
     python3 matin.py ecrire         # vérifie le JSON lu sur l'entrée standard et le met à la place de matin.json
-    python3 matin.py conflits <dossiers>   # la passe des conflits du jour, lancée en arrière-plan par `preparer`
-    python3 matin.py rattraper             # la même, après 11 h un jour ouvré, si aucun point du matin ne l'a lancée
 
 Les tâches planifiées n'utilisent aucun outil de fichier (2026-11-10) : `preparer` et `verifier` leur donnent ce
 qu'elles liraient, et elles écrivent le point par l'outil `matin_ecrire` du connecteur, qui appelle `ecrire` (un JSON
 dans un heredoc se heurte aux contrôles de Claude Code avant toute règle). Elles ne lancent que `preparer` ou
 `verifier`, autorisés dans ~/.claude/settings.json par `install.py apply --autorisations`, après le go du PM.
 
-Les deux dernières commandes bornent le travail du LLM (2026-11-09, coût mesuré des tâches du matin) : ce qu'un script
+`preparer` et `verifier` bornent le travail du LLM (2026-11-09, coût mesuré des tâches du matin) : ce qu'un script
 sait lire, il le lit. `preparer` dit « stop » quand le point du jour est déjà écrit (une exécution rejouée ne refait
 rien) ; sinon il rend la liste des Studios, les demandes « À toi de jouer » déjà relevées (lues dans projets.json, le
 LLM n'ouvre plus les fichiers d'ingestion) et, pour chaque Studio où la personne est PM, les jours qui ont déjà un
@@ -476,197 +474,7 @@ def preparer(maintenant=None):
     sortie = {'aujourdhui': _aujourdhui(maintenant), 'maintenant': _maintenant(maintenant), 'studios': studios,
               'deja_releve': releve, 'comptes_rendus': comptes_rendus,
               'brouillons': brouillons_a_verifier(studios, maintenant)}
-    passes_du_jour(studios, maintenant)     # the conflicts pass, launched in the background: nothing for the task
-    tickets = suites_des_conflits(studios, maintenant)
-    if tickets:
-        sortie['tickets_a_corriger'] = tickets
     return sortie
-
-
-# --- Ce que l'onglet Conflits laisse au point du matin (PM, 2026-11-27 : trancher sans session) -----------------------
-# Un commentaire du PM fait reformuler son cas en fond ; une reformulation échouée (« Reprise : en attente ») ou
-# interrompue est relancée ici, détachée, sans rien demander à la tâche. Un cas tranché « remplacer » entre dans la file
-# des tickets à corriger (projet/.conflits/tickets-a-corriger.json) : la tâche en fait un élément « à traiter » ; la
-# recherche des tickets, leurs brouillons, le go du PM et le push restent ceux de tickets.py, dans la
-# session des conflits.
-
-def suites_des_conflits(studios, maintenant):
-    """[{studio, dossier, conflits, titres}] : les tickets à corriger de chaque Studio où la personne est PM ; relance au
-    passage les reformulations en attente. Un échec n'arrête jamais le point du matin."""
-    try:
-        c = _charger_conflits()
-    except Exception:
-        return []
-    sortie = []
-    for s in studios:
-        if s.get('role') != 'pm':
-            continue
-        try:
-            if not c.est_un_studio(s['dossier']):
-                continue
-            if hasattr(c, 'relancer_reprises'):
-                c.relancer_reprises(s['dossier'], maintenant)
-            file = c.registre.file_tickets(s['dossier']) if hasattr(c.registre, 'file_tickets') else []
-        except Exception:
-            continue
-        if file:
-            sortie.append({'studio': s['nom'], 'dossier': s['dossier'], 'conflits': len(file),
-                           'titres': [_texte(c.registre.sans_codes(e.get('titre') or ''), TITRE_MAX) for e in file][:5]})
-    return sortie
-
-
-# --- La passe des conflits de chaque matin (PM, Q18 du 2026-11-15, Q16 du 2026-11-23, 2026-11-27) ----------------
-# Aucune tâche planifiée par Studio : le premier point du matin de chaque jour lance, en arrière-plan, la passe de chaque
-# Studio où la personne est PM, déjà vérifié une fois (« Dernier passage » au registre), ingestion automatique active ou
-# non. Elle ne relit que les lignes que le dernier passage complet n'a pas lues, réunions et mails compris ; le script
-# juge lui-même les sujets par des appels Sonnet sans session (conflits.passe_auto) et écrit le registre. Avant le
-# 27/11 la tâche jugeait : elle ne pouvait pas relire 200 000 caractères (25/11) et le connecteur ne peut pas écrire
-# dans le Drive (26/11) ; rien n'était inscrit et le retard grossissait chaque jour. Rien n'est marqué dans les
-# documents : les décisions vont au registre, sans question ; les marquages sûrs attendent le go du PM dans la session
-# des conflits. La tâche n'a plus rien à faire des conflits.
-CONSIGNE_CONFLITS = ''
-
-
-def _semaine_chemin():
-    return parc.INTERNE / 'conflits-semaine.json'
-
-
-def _charger_conflits():
-    """conflits.py : sa copie à côté de ce fichier (~/Mon Studio/.parc), sinon celle du plugin."""
-    for chemin in (ICI / 'conflits.py', ICI.parent.parent / 'conflits' / 'scripts' / 'conflits.py'):
-        if chemin.exists():
-            spec = importlib.util.spec_from_file_location('conflits_matin', chemin)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
-    raise FileNotFoundError('conflits.py')
-
-
-def _lancer_en_fond(dossiers):
-    """`matin.py conflits <dossiers>` détaché : la tâche du matin n'attend pas la passe (quelques minutes)."""
-    import subprocess
-    with open(parc.INTERNE / 'conflits-matin.log', 'a', encoding='utf-8') as journal:
-        subprocess.Popen([sys.executable, str(ICI / 'matin.py'), 'conflits', *dossiers], stdin=subprocess.DEVNULL,
-                         stdout=journal, stderr=journal, start_new_session=True)
-
-
-def passes_du_jour(studios, maintenant, lancer=None):
-    """Lance, une fois par jour, la passe des conflits des Studios où la personne est PM, en arrière-plan. Rend toujours
-    [] : la tâche du matin ne juge plus rien. Un échec n'arrête jamais le point du matin."""
-    if passe_du_jour_faite(maintenant):
-        return []
-    cle = _aujourdhui(maintenant)
-    dossiers = [s['dossier'] for s in studios if s.get('role') == 'pm' and isinstance(s.get('dossier'), str)]
-    try:
-        if dossiers:
-            (lancer or _lancer_en_fond)(dossiers)
-        # The day's marker after the launch only: a launch that failed is tried again by the next morning point.
-        parc.ecrire_atomique(_semaine_chemin(), json.dumps({'jour': cle, 'le': _maintenant(maintenant)}))
-    except Exception:
-        pass
-    return []
-
-
-# A pass launched this long ago without its result died (the app quit, the Mac went to sleep): launched again the same
-# day by the next morning point or session (projets.PASSE_INACHEVEE_S, kept in step by a test).
-PASSE_INACHEVEE_S = 3 * 3600
-
-
-def passe_du_jour_faite(maintenant):
-    """True when today's pass ended, or was launched less than PASSE_INACHEVEE_S ago."""
-    etat = parc.lire_json(_semaine_chemin(), {})
-    if not isinstance(etat, dict) or etat.get('jour') != _aujourdhui(maintenant):
-        return False
-    if isinstance(etat.get('studios'), dict):
-        return True
-    try:
-        lance = dt.datetime.fromisoformat(str(etat.get('le'))).timestamp()
-    except ValueError:
-        return False
-    return maintenant - lance <= PASSE_INACHEVEE_S
-
-
-def conflits_du_jour(dossiers, maintenant=None):
-    """La passe elle-même (`matin.py conflits`) : chaque Studio vérifié une fois, l'un après l'autre, dans le plafond
-    du jour (conflits.PASSE_MATIN_CARACTERES, tous Studios ensemble), le plus en retard d'abord : un Studio laissé
-    « trop » hier passe en premier aujourd'hui. Ce qu'elle a fait de chacun va dans conflits-semaine.json : l'onglet
-    « Conflits » dit « relu », « trop » ou « en échec » avec sa raison. `sujets_relus` compte les sujets relus, jamais
-    des conflits ; `cas_ouverts` est le chiffre du registre après la passe, ceux qui attendent le PM lui-même (2026-11-27 : « 119 conflits ouverts » cité
-    d'après 119 sujets relus, quand le registre en avait 14)."""
-    maintenant = time.time() if maintenant is None else maintenant
-    faits, a_relire = {}, []
-    try:
-        c = _charger_conflits()
-        reste = c.PASSE_MATIN_CARACTERES
-        try:       # the « Conflits » tab's decisions still waiting in the queue, written before the pass reads the register
-            if hasattr(c, 'appliquer_file'):
-                c.appliquer_file()
-        except Exception:
-            pass
-        for d in dossiers:
-            try:
-                passage = c.registre.lire_fichier(c.registre.chemin_du_studio(d))['dernier_passage'] \
-                    if c.est_un_studio(d) else None
-            except Exception as exc:
-                faits[d] = {'etat': 'erreur', 'raison': repr(exc)[:300]}
-                continue
-            if passage:                    # never checked: the first check has its own line and its own words
-                a_relire.append((c.registre.iso(passage), d))
-    except Exception as exc:       # said in the tab of every Studio, never a silent morning
-        c, faits = None, {d: {'etat': 'erreur', 'raison': repr(exc)[:300]} for d in dossiers}
-    for _, d in sorted(a_relire):
-        try:
-            x = c.passe_auto(d, reste)
-        except Exception as exc:
-            x = {'etat': 'erreur', 'raison': repr(exc)[:300]}
-        if x['etat'] == 'jamais':
-            continue
-        if x['etat'] == 'sans-claude':
-            x = {'etat': 'erreur', 'raison': 'commande claude introuvable'}
-        reste -= x.get('caracteres', 0) if x['etat'] != 'trop' else 0
-        f = {'etat': 'jugee' if x['etat'] == 'ouverte' else x['etat']}
-        f.update({k: x[k] for k in ('usd', 'raison', 'cas_inscrits') if k in x})
-        if 'sujets' in x:
-            f['sujets_relus'] = x['sujets']
-        if x['etat'] == 'trop' and x.get('caracteres', 0) > c.PASSE_MATIN_CARACTERES:
-            f['bloque'] = True             # alone over a whole morning's ceiling: no morning will take it
-        if x.get('tranches'):
-            f['tranches'] = len(x['tranches'])
-        # Without a model, after the relevé: the mechanical cases applied (once the PM agreed) and the day's orphan case.
-        try:
-            f.update(c.suite_du_matin(d, maintenant))
-        except Exception:
-            pass
-        try:
-            f['cas_ouverts'] = c.compte(d)['pm']     # what waits for the PM himself (registre.compter)
-        except Exception:
-            pass
-        faits[d] = f
-    parc.ecrire_atomique(_semaine_chemin(), json.dumps({'jour': _aujourdhui(maintenant), 'le': _maintenant(maintenant),
-                                                        'studios': faits}, ensure_ascii=False))
-    return faits
-
-
-# The safety net (2026-11-27): the morning point runs only when the app is open in the morning. Past RATTRAPAGE_HEURE
-# on a working day, a Studio session's start or turn's end (hooks/projets_instantane.py) launches the day's pass when
-# no morning point did. Still one pass a day: passes_du_jour keeps its day's marker.
-RATTRAPAGE_HEURE = 11
-
-
-def rattraper(maintenant=None, lancer=None):
-    """`matin.py rattraper` : la passe du jour si aucun point du matin ne l'a lancée ; rien le week-end ni avant 11 h."""
-    maintenant = time.time() if maintenant is None else maintenant
-    t = dt.datetime.fromtimestamp(maintenant)
-    if t.weekday() >= 5 or t.hour < RATTRAPAGE_HEURE:
-        return False
-    pj = _projets_json()
-    studios = [{'dossier': x.get('dossier'), 'role': x.get('role')} for x in pj.get('studios') or []
-               if isinstance(x, dict) and isinstance(x.get('dossier'), str) and x.get('role') == 'pm']
-    # No Studio known yet (projets.json being rewritten): no day's marker, the next session tries again.
-    if not studios or passe_du_jour_faite(maintenant):
-        return False
-    passes_du_jour(studios, maintenant, lancer)
-    return True
 
 
 def _projet_du_dossier(dossier, studios):
@@ -836,12 +644,6 @@ def main(args):
     if args in (['preparer'], ['verifier']):
         r = preparer() if args[0] == 'preparer' else verifier()
         print(f"stop : {r['stop']}" if 'stop' in r else json.dumps(r, ensure_ascii=False))
-        return 0
-    if args == ['rattraper']:
-        print('passe lancée' if rattraper() else 'rien à rattraper')
-        return 0
-    if args[:1] == ['conflits'] and len(args) > 1:
-        print(json.dumps(conflits_du_jour(args[1:]), ensure_ascii=False))
         return 0
     if args[:1] == ['fait'] and len(args) == 2:
         try:

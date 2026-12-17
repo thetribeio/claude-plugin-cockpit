@@ -60,7 +60,7 @@ class Rules(Base):
     def test_the_rules_are_the_exact_commands_of_the_instructions(self):
         self.assertEqual(self.i.SCRIPT_RULES, [f'Bash(python3 ~/Mon\\ Studio/.parc/matin.py {c})'
                                                for c in ('preparer', 'verifier')]
-                         + ['mcp__mon-studio__matin_ecrire', 'mcp__mon-studio__conflits_juger',
+                         + ['mcp__mon-studio__matin_ecrire',
                             'mcp__mon-studio__slack_ouvertes', 'mcp__mon-studio__slack_juger'])
         for cmd, prompt in PROMPTS.items():
             text = prompt.read_text(encoding='utf-8')
@@ -116,7 +116,7 @@ class Rules(Base):
         backups = list(self.i.CLAUDE_SETTINGS.parent.glob('settings.json.avant-mon-studio-*'))
         self.assertEqual(len(backups), 2, 'one copy before each of the two changes (deny, then allow)')
         self.assertIn(before, [json.loads(b.read_text(encoding='utf-8')) for b in backups])
-        self.assertIn('autorisé   5 gestes du point du matin', out)
+        self.assertIn('autorisé   4 gestes du point du matin', out)
         self.run_quiet(self.apply_with_go)
         self.assertEqual(len(list(self.i.CLAUDE_SETTINGS.parent.glob('settings.json.avant-mon-studio-*'))), 2,
                          'nothing to add: no copy, no write')

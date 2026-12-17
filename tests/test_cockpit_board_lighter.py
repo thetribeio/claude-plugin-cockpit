@@ -9,7 +9,7 @@
    the session is told once, at its next turn.
 5. An ingestion request says who asks and in which channel.
 6. The page: « Ouvrir ↗ » for every button that opens a session, « X (recommandé) », « C'est fait », the retire button
-   with its 10 s undo, an honest « En un clic », the counter of the day, no main-board fils rouges, no empty Conflits tab.
+   with its 10 s undo, an honest « En un clic », the counter of the day, no main-board fils rouges.
 Sessions, Studios and texts are made up."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import datetime as dt
@@ -242,14 +242,13 @@ class Page(unittest.TestCase):
         self.assertIn('data-retirer-apres="r00000000000c"', r['tableau'])
         self.assertNotIn('data-retirer="r00000000000c"', r['tableau'])
 
-    def test_counter_fils_rouges_and_conflicts_tab(self):
-        r = run_page(lignes=[ligne(bloque=True, impact='fort'), dict(ligne(), retrait='r00000000000f')], conflits=[],
+    def test_counter_and_fils_rouges(self):
+        r = run_page(lignes=[ligne(bloque=True, impact='fort'), dict(ligne(), retrait='r00000000000f')],
                      fils_rouges=[{'studio': 'Alpha', 'sessions': [{'sessionId': SID, 'titre': 'Fil rouge Alpha'}]}],
                      matin={'etat': 'pas_passe'})
         self.assertEqual(r['compte'], "1 à faire d'abord au tableau")   # the lines of « D'abord », not the lines of the day
         self.assertEqual(run_page(lignes=[ligne()])['compte'], 'Rien ne presse')
         self.assertNotIn('Fil rouge Alpha', r['tableau'])
-        self.assertTrue(r['ongletConflitsGlobalHidden'])
         self.assertNotIn('une autre Q', r['tableau'])
 
 

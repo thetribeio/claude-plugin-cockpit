@@ -9,10 +9,9 @@ Mon Studio and its project view read. Nothing here blocks: a session that cannot
                                    known in ~/Mon Studio/projets.json, nothing elsewhere
     question.py take [project]     the next number alone (« Q3 ») and its document id, for a check by hand
     question.py new --kind decision --title "..." [--subject "..."] [--detail "..."] [--lane <id or name>]
-                    [--rattacher conflits|aucune]
-                                   takes the number and writes the line in the mirror; --rattacher, for a scheduled
-                                   task: the line goes to « <Projet> · Conflits Studio » (or to no session) instead of
-                                   the routine's own session
+                    [--rattacher aucune]
+                                   takes the number and writes the line in the mirror; --rattacher aucune, for a
+                                   scheduled task: the line goes to no session instead of the routine's own session
     question.py settle <number> --decision "..."
                                    the PM answered and the session acts: the line leaves the mirror, the PM's words go
                                    to the local journal; only an open line this session asked, otherwise it refuses
@@ -790,15 +789,10 @@ def cmd_new(args):
         'trigger': f'posée par la session « {label} », {when}' if label else f'posée par une session du Studio, {when}',
     }
     if args.rattacher:
-        # A question asked by a scheduled pass (the ingestion, the weekly conflicts pass): the routine's own session is
-        # one the PM never opens (PM, 2026-11-10). It goes to « <Projet> · Conflits Studio » when that session exists,
-        # else to no session; the routine still takes the number in its Studio's register.
-        # The Studio is the register's (the mirror's folder), not the routine's working folder.
-        studio = next((x for x in m.get('dossiers') or [] if isinstance(x, str)), None) or cwd
-        cible = conflicts_session(studio) if args.rattacher == 'conflits' else None
-        doc['sessionId'], doc['sessionLabel'] = (cible['id'], cible['title']) if cible else (None, None)
-        doc['trigger'] = (f"posée par une tâche planifiée du Studio, {when}, à traiter dans « {cible['title']} »" if cible
-                          else f"posée par une tâche planifiée du Studio, {when}")
+        # A question asked by a scheduled pass: the routine's own session is one the PM never opens (PM, 2026-11-10),
+        # so the line goes to no session.
+        doc['sessionId'], doc['sessionLabel'] = None, None
+        doc['trigger'] = f"posée par une tâche planifiée du Studio, {when}"
     if args.arret:
         # A line for a stopped session: the mark keeps the source from settling it (see settle_from_source).
         doc['arret'] = args.arret
@@ -810,37 +804,10 @@ def cmd_new(args):
             + [waiting(doc, mirror.get('lanes') or [], doc_id)]
         mirror['misAJour'] = t.isoformat()
         write_mirror(path, mirror)
-    if args.rattacher == 'conflits' and not doc['sessionId']:
-        print("Pas de session « <Projet> · Conflits Studio » dans ce Studio : la question n'est rattachée à aucune session.")
     print(f'{doc["title"]}\nNuméro pris, la question est dans Mon Studio (écrit dans ~/Mon Studio, c\'est voulu). '
           f'Pose-la maintenant dans la langue du PM (le français par défaut), en commençant par « Q{n} · », dans ton '
           f'message, ou dans le menu de choix ou l\'encadré de fin de tour si tu en ouvres un. Rien d\'autre à faire.')
     return 0
-
-
-def conflicts_session(cwd):
-    """{'id', 'title'} of the session « <Projet> · Conflits Studio » of the Studio holding `cwd` (a title that starts
-    so counts, « … (rattrapage) »), the most recently written; None when there is none."""
-    try:
-        nom = parc().nom_projet(cwd)
-    except Exception:
-        return None
-    norm = lambda s: ' '.join(unicodedata.normalize('NFC', s or '').casefold().split())
-    voulu = norm(f'{nom} · Conflits Studio')
-    trouves = []
-    for path in APP_SESSIONS.glob('*/*/*.json'):
-        c = read_json(path)
-        sid = c.get('sessionId') if isinstance(c, dict) else None
-        if isinstance(sid, str) and SAFE_ID.match(sid) and not c.get('isArchived') \
-                and norm(c.get('title')).startswith(voulu):
-            try:
-                trouves.append((path.stat().st_mtime, sid, c.get('title')))
-            except OSError:
-                continue
-    if not trouves:
-        return None
-    _, sid, title = max(trouves)
-    return {'id': sid, 'title': title}
 
 
 def own_chantier(args, what, create=False):
@@ -974,8 +941,8 @@ def main(argv):
     n.add_argument('--lane')
     n.add_argument('--session')
     n.add_argument('--arret', choices=sorted(STOP_FR))
-    n.add_argument('--rattacher', choices=('conflits', 'aucune'),
-                   help="pour une tâche planifiée : la ligne va à la session « <Projet> · Conflits Studio », ou à aucune")
+    n.add_argument('--rattacher', choices=('aucune',),
+                   help="pour une tâche planifiée : la ligne ne va à aucune session")
     r = sub.add_parser('settle')
     r.add_argument('number')
     r.add_argument('--decision', required=True)

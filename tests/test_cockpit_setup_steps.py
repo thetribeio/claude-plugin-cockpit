@@ -69,7 +69,6 @@ class Steps(Base):
         self.assertEqual([e['cle'] for e in r['etapes']], ['etape-matin', 'etape-terminal'])
         self.assertEqual(r['matin'], 'a_faire')
         matin, terminal = r['etapes']
-        self.assertIn('passe quotidienne des conflits en dépend', matin['note'])
         self.assertEqual(matin['copier'], '/cockpit:mon-studio point du matin')
         self.assertRegex(matin['cout'], r'\d,\d\d \$ par jour ouvré, \d,\d\d % de ta semaine')
         self.assertIn("n'est pas installé sur ce Mac", terminal['detail'])
@@ -114,8 +113,7 @@ class Steps(Base):
     def test_the_connector_gives_the_block_with_the_lines(self):
         with mock.patch.object(self.p, 'mise_en_route', return_value={'etapes': [], 'matin': 'fait'}) as mr:
             with mock.patch.object(self.p, 'calculer', return_value=None), \
-                    mock.patch.object(self.p, 'matin_pour_la_page', return_value=None), \
-                    mock.patch.object(self.p, 'conflits_global', return_value=None):
+                    mock.patch.object(self.p, 'matin_pour_la_page', return_value=None):
                 out = self.m.lignes()
         self.assertEqual(out['mise_en_route'], {'etapes': [], 'matin': 'fait'})
         mr.assert_called_once()
@@ -161,7 +159,7 @@ class Install(unittest.TestCase):
         self.assertIn('« Mise en route »', text)
         self.assertNotIn('autorisations pour', text)
         block = text.split(self.i.PASTE_START)[1]
-        self.assertEqual(block.count('(étape de mise en route, seulement si tu la fais)'), 3)
+        self.assertEqual(block.count('(étape de mise en route, seulement si tu la fais)'), 2)
         self.assertRegex(block, r'sans le point du matin : \d,\d\d \$ par jour')
 
     def test_an_installation_asks_for_none_of_the_steps(self):
@@ -180,7 +178,7 @@ class Install(unittest.TestCase):
         self.quiet('apply', '--connector')
         code, out = self.quiet('etape', 'matin')
         self.assertEqual(code, 0)
-        self.assertIn('ajouterait 6 autorisations', out)
+        self.assertIn('ajouterait 5 autorisations', out)
         self.assertIn("Total de l'étape", out)
         before = self.i.CLAUDE_SETTINGS.read_text(encoding='utf-8')
         self.assertNotIn('allow', before, '`etape` writes nothing')
@@ -197,14 +195,10 @@ class Install(unittest.TestCase):
 
 class Page(unittest.TestCase):
     MATIN = {'cle': 'etape-matin', 'etape': 'matin', 'titre': 'Mettre en route le point du matin', 'cout': 'environ 0,94 $',
-             'note': 'La passe quotidienne des conflits en dépend.', 'detail': 'Chaque jour ouvré…',
+             'note': '', 'detail': 'Chaque jour ouvré…',
              'copier': '/cockpit:mon-studio point du matin'}
     TERMINAL = {'cle': 'etape-terminal', 'etape': 'terminal', 'titre': 'Connecter le Claude du Terminal', 'cout': '',
                 'note': '', 'detail': 'Six gestes…', 'copier': '/cockpit:mon-studio terminal'}
-    VERIFIER = {'cle': 'a1b2c3d4e5f6', 'type': 'verifier', 'titre': 'Vérifier les conflits du Studio, une fois',
-                'detail': 'Environ 3 questions…', 'depuis': 1, 'session': 'local_' + '0' * 8 + '-0000-0000-0000-' + '0' * 12,
-                'copier': '/cockpit:conflits-rattrapage'}
-
     def run_page(self, **payload):
         payload.setdefault('lignes', [])
         payload.setdefault('outils', ['lignes', 'ouvrir', 'clore'])
@@ -216,21 +210,13 @@ class Page(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
-    def liste(self):
-        return {'studios': [{'nom': 'Studio-Essai', 'dossier': '/studios/Studio-Essai', 'role': 'pm'}],
-                'projets': [{'nom': 'Studio-Essai', 'dossier': '/studios/Studio-Essai', 'role': 'pm', 'lignes': [self.VERIFIER]}]}
-
-    def test_the_block_heads_the_board_in_order_and_the_check_leaves_the_board(self):
-        out = self.run_page(mise_en_route={'etapes': [self.MATIN, self.TERMINAL], 'matin': 'a_faire'},
-                            liste_projets=self.liste())
+    def test_the_block_heads_the_board_in_order(self):
+        out = self.run_page(mise_en_route={'etapes': [self.MATIN, self.TERMINAL], 'matin': 'a_faire'})
         self.assertFalse(out['miseEnRouteHidden'])
         html = out['miseEnRoute']
-        positions = [html.index(x) for x in ('point du matin', 'Vérifier les conflits de Studio-Essai', 'Claude du Terminal')]
+        positions = [html.index(x) for x in ('point du matin', 'Claude du Terminal')]
         self.assertEqual(positions, sorted(positions))
-        self.assertIn('La passe quotidienne des conflits en dépend.', html)
-        self.assertEqual(html.count('Pas pour moi'), 3)
-        self.assertIn('data-copier="/cockpit:conflits-rattrapage"', html)
-        self.assertNotIn('Vérifier les conflits', out['tableau'])
+        self.assertEqual(html.count('Pas pour moi'), 2)
 
     def test_no_step_left_no_block(self):
         out = self.run_page(mise_en_route={'etapes': [], 'matin': 'fait'})

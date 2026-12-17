@@ -443,22 +443,6 @@ class Connector(Base):
         self.assertIsNone(d['liste_projets'])
         self.assertIn('lignes', d)
 
-
-    def test_projet_carries_the_open_conflicts_and_survives_a_broken_reader(self):
-        m = self.connector()
-        (pathlib.Path(self.alpha) / 'projet' / 'conflits.md').write_text(
-            '# Registre des conflits\n\n### C1 · Jour du comité\n- **Détecté le** : 10/11/2026\n'
-            '- **Ancienne valeur** : mardi (source : 2-cadrage/roadmap.md, 02/09/2026)\n'
-            '- **Nouvelle valeur** : jeudi (source : sources/2026-10-20-mail.md, 20/10/2026)\n'
-            '- **Déjà communiqué au client** : non\n- **Options** : remplacer · à confirmer avec le client · simple discussion\n'
-            '- **État** : ouvert\n', encoding='utf-8')
-        d = m.projet({'dossier': str(self.alpha)})
-        self.assertEqual([c['id'] for c in d['conflits']['ouverts']], ['C1'])
-        m.GARDE_PROJET.etats.clear()   # the view just kept would be served as fresh: compute it again
-        with mock.patch.object(m, 'charger_projets', side_effect=SyntaxError('cassé')):
-            d = m.projet({'dossier': str(self.alpha)})
-        self.assertIsNone(d['conflits'])
-
 @unittest.skipUnless(shutil.which('node'), 'node absent : la page épinglée n\'est pas essayée')
 class Page(unittest.TestCase):
     PROJETS = {'genere': 0, 'page': None, 'studios': [], 'projets': [
@@ -488,8 +472,7 @@ class Page(unittest.TestCase):
         h, avant = out['matin'], out['matinAvant']
         # « Projets » keeps only the reminder of the conflicts (PM, 2026-11-17): the meetings without minutes are in
         # Today, the morning stand-up, and « Fermé depuis hier » is gone.
-        self.assertTrue(out['projetsHidden'])
-        self.assertNotIn('Fermé depuis hier', out['projetsAvant'] + avant + h)
+        self.assertNotIn('Fermé depuis hier', avant + h)
         self.assertIn('Valider &lt;le&gt; devis', out['tableau'])
         self.assertNotIn(f'data-sid="{MAIL}"', out['tableau'], 'no mail session: no « Ouvrir » to another session')
         self.assertIn('data-retirer="aaaaaaaaaaaa"', out['tableau'])
@@ -524,12 +507,10 @@ class Page(unittest.TestCase):
         out = self.run_page(projetFixe='/Users/pm/Drive/Studio - Alpha')
         self.assertEqual(out['projetNom'], 'Studio - Alpha')
 
-    def test_no_clore_tool_no_button_and_hidden_without_projets(self):
+    def test_no_clore_tool_no_button(self):
         out = self.run_page(liste_projets=self.PROJETS, outils=['lignes'], matin={'etat': 'pas_passe'})
         self.assertNotIn('data-retirer', out['matin'])
         self.assertIn('Ouvrir ↗', out['matin'])
-        self.assertTrue(self.run_page()['projetsHidden'])
-        self.assertTrue(self.run_page(liste_projets={'projets': [], 'studios': []})['projetsHidden'])
 
 
 if __name__ == '__main__':

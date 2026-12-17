@@ -123,9 +123,9 @@ class Tasks(unittest.TestCase):
 
     def test_the_task_name_leads_when_the_session_says_something_else(self):
         lines, _ = self.lines([prompt(3), tool(2.9, 'a', 'Bash', {'command': 'ls'}), *refused(1, 'a')],
-                              name='Ingestion auto', title='Rattrapage des conflits')
+                              name='Ingestion auto', title='Rattrapage des tickets')
         self.assertEqual(lines[0]['suite'], 'Ingestion auto : arrêtée sur une autorisation (commande du terminal)')
-        self.assertEqual(lines[0]['session'], 'Rattrapage des conflits')
+        self.assertEqual(lines[0]['session'], 'Rattrapage des tickets')
 
     def test_a_pending_authorization_can_go_to_one_click(self):
         # The PermissionRequest hook traced the request (hooks/autorisation.py): without it, the tool only runs long.

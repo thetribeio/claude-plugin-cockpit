@@ -266,11 +266,10 @@ class NoNewTool(unittest.TestCase):
         src = (SCRIPTS / 'mcp_mon_studio.py').read_text(encoding='utf-8')
         page = PAGE.read_text(encoding='utf-8')
         appels = set(re.findall(r'callTool\(SERVEUR, "([a-z_]+)"', page)) | set(re.findall(r'watchTool\(SERVEUR, "([a-z_]+)"', page))
-        self.assertLessEqual(appels, {'lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire',
-                                      'conflits_trancher'})
+        self.assertLessEqual(appels, {'lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire'})
         self.assertEqual(sorted(set(re.findall(r"\{'name': '([a-z_]+)'", src))),
                          sorted(['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore',
-                                 'lire', 'gabarit', 'matin_ecrire', 'conflits_juger', 'conflits_trancher', 'slack_juger',
+                                 'lire', 'gabarit', 'matin_ecrire', 'slack_juger',
                                  'slack_ouvertes']))
 
 
@@ -311,7 +310,7 @@ class RequestCarriedByAQuestion(Base):
 
 @unittest.skipUnless(shutil.which('node'), "node absent : la page épinglée n'est pas essayée")
 class OnceOnThePage(unittest.TestCase):
-    def test_the_projects_block_repeats_neither_questions_nor_entries(self):
+    def test_today_shows_the_meeting_without_minutes(self):
         now = int(time.time() * 1000)
         lp = liste({'cle': 'bbbbbbbbbbb1', 'type': 'question', 'titre': 'Q5 · Format du CR', 'detail': '', 'depuis': now,
                     'session': MAIL, 'repli': False},
@@ -320,10 +319,7 @@ class OnceOnThePage(unittest.TestCase):
                    {'cle': 'bbbbbbbbbbb3', 'type': 'reunion', 'titre': 'Point client', 'detail': '2026-11-10', 'depuis': now,
                     'session': MAIL, 'repli': False})
         out, _ = run_page(liste_projets=lp, matin={'etat': 'pas_passe'})
-        self.assertNotIn('Format du CR', out['projets'])
-        self.assertNotIn('CR du COPIL', out['projets'])
         # The meetings without minutes moved to Today, the morning stand-up (PM, 2026-11-17).
-        self.assertNotIn('Point client', out['projets'])
         self.assertIn('Point client', out['matin'])
 
     def test_today_does_not_list_the_board_requests_again_nor_count_them(self):
@@ -340,48 +336,6 @@ class OnceOnThePage(unittest.TestCase):
         self.assertIn('>1<', out['ongletMatin'], 'the count holds no double')
         self.assertNotIn('au tableau', out['matin'])   # not even their number (PM, 2026-11-17: the board does it)
         self.assertEqual(out['tableau'].count('Envoyer le devis'), 1)
-
-
-# --- 6 -----------------------------------------------------------------------------------------------------
-
-@unittest.skipUnless(shutil.which('node'), "node absent : la page épinglée n'est pas essayée")
-class ConflictChecksInSetup(unittest.TestCase):
-    def verifier(self, n):
-        projets = []
-        for i in range(n):
-            projets.append({'nom': f'Studio {i}', 'dossier': f'/S/{i}', 'role': 'pm', 'fermees_depuis_hier': 0,
-                            'fermees_titres': [], 'lignes': [{'cle': f'ccccccccccc{i}', 'type': 'verifier',
-                                                              'titre': 'Vérifier les conflits du Studio, une fois',
-                                                              'detail': 'Le premier relevé.', 'depuis': 0,
-                                                              'session': f'local_{i}', 'repli': False, 'copier': ''}]})
-        return {'genere': 0, 'page': None, 'studios': [], 'projets': projets}
-
-    def test_three_studios_three_lines(self):
-        out, _ = run_page(liste_projets=self.verifier(3), mise_en_route={'etapes': [], 'matin': 'fait'})
-        self.assertEqual(out['miseEnRoute'].count('<li'), 3)
-        self.assertFalse(out['miseEnRouteHidden'])
-        self.assertNotIn('Vérifier les conflits', out['tableau'])
-
-    def test_more_than_three_one_grouped_line(self):
-        out, _ = run_page(liste_projets=self.verifier(13), mise_en_route={'etapes': [], 'matin': 'fait'})
-        m = out['miseEnRoute']
-        self.assertEqual(m.count('<li id='), 1)
-        self.assertIn('13 Studios', m)
-        self.assertIn('Studio 12', m)
-        self.assertEqual(m.count('data-sid="local_'), 13, 'each Studio keeps its button, in the line')
-        self.assertIn('Pas pour moi', m)
-
-    def test_pas_pour_moi_on_the_group_closes_each_line(self):
-        cles = ' '.join(f'ccccccccccc{i}' for i in range(5))
-        out, _ = run_page(liste_projets=self.verifier(5), mise_en_route={'etapes': [], 'matin': 'fait'},
-                          cliquer=[['data-ecarter-groupe', cles]])
-        self.assertEqual(sorted(a[1]['cle'] for a in out['appels'] if a[0] == 'clore'), sorted(cles.split()))
-        self.assertTrue(out['miseEnRouteHidden'])
-
-    def test_the_conflicts_tab_points_to_the_setup_block(self):
-        page = PAGE.read_text(encoding='utf-8')
-        self.assertNotIn('a sa ligne « Vérifier les conflits » au tableau', page)
-        self.assertIn('« Mise en route »', page.split('Un Studio jamais vérifié a sa ligne', 1)[1][:120])
 
 
 # --- 7 -----------------------------------------------------------------------------------------------------

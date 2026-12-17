@@ -1,5 +1,5 @@
 """A project's page shows no other project (PM, 2026-11-17): neither the sessions the rangement archived today, nor
-the Studios bar, nor the Today/Conflits tabs, and its counter counts its own lines only. Only the main board spans every
+the Studios bar, nor the Today tab, and its counter counts its own lines only. Only the main board spans every
 project. Its « Fils rouges » are one row per session, the most recently active first. Data here is synthetic."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import json

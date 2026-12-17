@@ -6,17 +6,14 @@ Serveur MCP minimal (stdio, JSON-RPC une ligne par message, sans dépendance). L
 comme serveur hôte (`host:mon-studio`) : elle parle au serveur, jamais à Claude, donc rien ne coûte de
 tokens. Les outils :
 
-    lignes         le tableau calculé par parc.py, avec les conflits de chaque Studio (champ `conflits` : ses cas ouverts,
-                   ses nouveaux non lus, sa relance, la session qui les traite ; null si leur lecture échoue), les fils rouges de chaque Studio et la liste par projet de
+    lignes         le tableau calculé par parc.py, les fils rouges de chaque Studio et la liste par projet de
                    projets.py (champ `liste_projets`) et le point du matin de matin.py (champ `matin`), chacun null si son calcul échoue (lecture seule, annoté comme tel : l'app ne
                    demande rien)
                    ; rendu aussitôt quand un tableau a déjà été calculé (en mémoire, ou gardé dans
                    ~/Mon Studio/.parc/lignes-derniere.json par une instance précédente), avec `frais: false`, et recalculé
                    en fond : un second appel quelques secondes plus tard rend le tableau frais (`frais: true`). Après un
                    outil qui écrit (clore, repondre, decider…), le tableau est recalculé avant de répondre
-    projet         la vue d'un seul projet (parc.vue_projet_pour_la_page), plus `conflits` : les cas ouverts du registre
-                   des conflits du Studio et la session « <Projet> · Conflits Studio » (projets.conflits_du_projet), null
-                   si leur lecture échoue (lecture seule) ; comme `lignes`, rendue aussitôt quand une vue de ce dossier
+    projet         la vue d'un seul projet (parc.vue_projet_pour_la_page) (lecture seule) ; comme `lignes`, rendue aussitôt quand une vue de ce dossier
                    a déjà été calculée (`frais: false`) et recalculée en fond, un calcul à la fois par dossier
     ouvrir         ouvre une session dans l'app (`open claude://…`) ; pas en lecture seule (il lance `open` et peut
                    écrire le presse-papiers) ; avec `ranger`, copie seulement la demande d'archivage des sessions
@@ -50,22 +47,8 @@ tokens. Les outils :
                    `contenu`, après la vérification de `matin.py ecrire` (objet JSON, `genere_le` lisible), et rien
                    d'autre (pas en lecture seule). Autorisé par la règle `mcp__mon-studio__matin_ecrire`, que seul
                    `install.py apply --autorisations` pose, après le go du PM (2026-11-10).
-    conflits_juger pour la tâche du point du matin, chaque jour : les jugements de la passe des conflits d'un Studio
-                   (`plan`, donné par `matin.py preparer`), inscrits au registre du Studio par `conflits.py`
-                   (`cloturer`) ; rien n'est marqué dans les documents (pas en lecture seule). Seulement un plan de
-                   passe, d'un Studio de projets.json, pas encore jugé. Autorisé par la règle
-                   `mcp__mon-studio__conflits_juger`, posée de même (PM, Q18, 2026-11-15).
 
-    conflits_trancher  pour l'onglet « Conflits » d'un projet, sur un clic du PM (PM, 2026-11-27 : trancher sans
-                   session) : `choisir` une réponse à un cas ouvert (remplacer, à confirmer avec le client, simple
-                   discussion ou « garder »), `valider_evidents` (chaque cas d'une liste prend sa recommandation),
-                   `revenir` (rouvre un cas tranché, défait ce qui peut l'être et dit le reste), `commenter` (le
-                   commentaire du PM, gardé au registre, puis le cas reformulé en fond par `conflits.py reformuler`,
-                   sans jamais être tranché). Écrit par `conflits.py`, comme la session des conflits : registre,
-                   marquages, « Règles remplacées », journal, file des tickets à corriger (pas en lecture seule).
-                   Seulement un Studio de projets.json. Seul un clic du PM sur la page l'appelle.
-
-`decider`, `repondre`, `clore` et `conflits_trancher` sont faits pour la page. Le protocole n'identifie pas l'appelant : c'est la règle de
+`decider`, `repondre` et `clore` sont faits pour la page. Le protocole n'identifie pas l'appelant : c'est la règle de
 refus que `install.py apply` pose dans ~/.claude/settings.json (permissions.deny, les trois outils mcp__mon-studio__…)
 qui en empêche les sessions ; la page, elle, appelle le connecteur par l'app, que cette règle ne touche pas. Seule une
 instance lancée avec CLAUDE_PROJECT_DIR posé limite `lire` et `ouvrir` d'un fichier au Studio de ce dossier et refuse
@@ -154,12 +137,8 @@ LETTRES = 'A-Za-z0-9À-ÖØ-öø-ÿŒœ'
 LIBELLE_MOTIF = "(?!Q\\d)[" + LETTRES + "](?:[" + LETTRES + "’'«»,.:()/+?!%€-]| (?! )){0,79}"
 # « Recommandé » (PM, 2026-11-10): the answer the question recommends in its own words, « Q44 recommandé : … ».
 RECOMMANDE_MOTIF = 'recommandé : ' + LIBELLE_MOTIF
-# « /cockpit:conflits-rattrapage »: the first check of a Studio, pasted in its most recent session (PM, Q14, 2026-11-15);
-# « /cockpit:conflits-rattrapage préparer »: its preview prepared on demand, validated later (PM, Q18, 2026-11-15);
-# « /cockpit:conflits »: the open cases of the register, settled in the conflicts session (2026-11-27). The PM types
-# nothing after the command: the paid full survey has its own name (2026-11-27).
 COPIE_MOTIF = (r'^(?:Q\d{1,4}(?: (?:go|oui|pas encore|ok|[1-9]\d?|' + RECOMMANDE_MOTIF + '))?|' + LIBELLE_MOTIF
-               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?| tickets)?|/cockpit:mon-studio (?:point du matin|terminal)'
+               + r'|/cockpit:mon-studio (?:point du matin|terminal)'
                + r'|' + r'épingle-moi le projet [^\n<>"]{1,120})$')
 # The project view's « Épingler cette page projet » (0.1.10): its request, copied without a session to open.
 
@@ -174,11 +153,9 @@ OUTILS = [
     {'name': 'projet',
      'description': "La vue d'un seul projet (clé : un dossier, champ « dossier » d'un projet de « lignes ») : ses "
                     "questions et actions, ses sujets (session pilier et sessions filles, état = dernier compte rendu de "
-                    "fin de tour), ses attentes de tiers, son journal et les cas ouverts de son registre des conflits "
-                    "(projet/conflits.md) avec la session « <Projet> · Conflits Studio ». Jamais deux projets mêlés. "
-                    "Lecture seule, sans LLM ; « conflits_vus » note seulement, dans Mon Studio, les cas montrés.",
-     'inputSchema': {'type': 'object', 'properties': {'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
-                                                      'conflits_vus': {'type': 'integer', 'minimum': 0}},
+                    "fin de tour), ses attentes de tiers et son journal. Jamais deux projets mêlés. "
+                    "Lecture seule, sans LLM.",
+     'inputSchema': {'type': 'object', 'properties': {'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000}},
                      'required': ['dossier'], 'additionalProperties': False},
      'annotations': {'title': "Vue d'un projet", 'readOnlyHint': True, 'openWorldHint': False}},
     {'name': 'ouvrir',
@@ -278,35 +255,6 @@ OUTILS = [
                      'required': ['contenu'], 'additionalProperties': False},
      'annotations': {'title': 'Écrire le point du matin', 'readOnlyHint': False, 'destructiveHint': False,
                      'idempotentHint': True, 'openWorldHint': False}},
-    {'name': 'conflits_juger',
-     'description': "Inscrit au registre des conflits d'un Studio les jugements de sa passe du matin : « plan » est le "
-                    "chemin donné par `matin.py preparer` (champ `conflits`), « jugements » la liste JSON, un objet par "
-                    "sujet. Rien n'est marqué dans les documents. Réservé à la tâche planifiée du point du matin.",
-     'inputSchema': {'type': 'object', 'properties': {'plan': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
-                                                      'jugements': {'type': 'array', 'items': {'type': 'object'}}},
-                     'required': ['plan', 'jugements'], 'additionalProperties': False},
-     'annotations': {'title': 'Inscrire la passe des conflits', 'readOnlyHint': False, 'destructiveHint': False,
-                     'idempotentHint': False, 'openWorldHint': False}},    {'name': 'conflits_trancher',
-     'description': "Tranche ou commente un cas du registre des conflits d'un Studio (onglet « Conflits », sur un clic du "
-                    "PM). « dossier » : le Studio (comme pour « projet ») ; « cas » : C<n>, ou une liste pour "
-                    "« valider_evidents ». « action » : « choisir » avec « choix » (remplacer, à confirmer avec le client, "
-                    "simple discussion ou garder), « valider_evidents » (chaque cas prend sa recommandation), « revenir » "
-                    "(rouvre le cas, dit ce qui reste à défaire à la main), « commenter » avec « texte » (1000 caractères "
-                    "au plus : gardé au registre, le cas est reformulé en fond, jamais tranché). Rend {ok, etat, "
-                    "a_la_main, tickets_en_file}. Réservé à la page, sur un clic du PM : une règle de refus posée à "
-                    "l'installation en empêche les sessions.",
-     'inputSchema': {'type': 'object', 'properties': {
-         'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
-         'studio': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
-         'cas': {'anyOf': [{'type': 'string', 'pattern': r'^C[1-9][0-9]{0,4}$'},
-                           {'type': 'array', 'minItems': 1, 'maxItems': 200,
-                            'items': {'type': 'string', 'pattern': r'^C[1-9][0-9]{0,4}$'}}]},
-         'action': {'type': 'string', 'enum': ['choisir', 'valider_evidents', 'revenir', 'commenter']},
-         'choix': {'type': 'string', 'maxLength': 80},
-         'texte': {'type': 'string', 'maxLength': 4000}},
-         'required': ['cas', 'action'], 'additionalProperties': False},
-     'annotations': {'title': 'Trancher un conflit', 'readOnlyHint': False, 'destructiveHint': False,
-                     'idempotentHint': True, 'openWorldHint': False}},
     {'name': 'slack_ouvertes',
      'description': "Le nom du PM (`pm`) et ses demandes « À toi » de l'ingestion encore ouvertes qui pointent vers un message Slack (`lignes`) : clé, "
                     "projet, demande, lien, fil à lire (channel_id, message_ts du parent), heure de la demande, résumé "
@@ -383,88 +331,6 @@ def matin_ecrire(arguments):
     if not ok:
         raise ValueError(f'Refusé : {texte}.')
     return {'ecrit': True, 'compte_rendu': texte}
-
-
-def conflits_juger(arguments):
-    """The Monday pass of one Studio, judged by the morning task (PM, Q18, 2026-11-15): only a pass plan
-    (`projet/.conflits/passe-<date>.json`) of a Studio listed in projets.json, not judged yet. `conflits.py cloturer`
-    writes the decisions to the register; nothing is marked in the documents."""
-    arguments = arguments or {}
-    chemin, jugements = arguments.get('plan'), arguments.get('jugements')
-    if not isinstance(chemin, str) or not isinstance(jugements, list):
-        raise ValueError("« plan » (chemin) et « jugements » (liste) sont requis")
-    p = charger_projets()
-    c = p._charger_releve()
-    if c is None:
-        raise ValueError('Refusé : conflits.py introuvable.')
-    plan_chemin = pathlib.Path(chemin).expanduser().resolve()
-    studio = plan_chemin.parent.parent.parent
-    studios = {str(pathlib.Path(s['dossier']).expanduser().resolve()) for s in (p.parc.lire_json(
-        p.parc.SORTIE / 'projets.json', {}) or {}).get('studios') or [] if isinstance(s, dict) and isinstance(s.get('dossier'), str)}
-    if not (c.nom_du_plan_de_passe(plan_chemin) and plan_chemin.parent.name == '.conflits'
-            and plan_chemin.parent.parent.name == 'projet' and str(studio) in studios and c.est_un_studio(studio)
-            and plan_chemin.is_file()):
-        raise ValueError("Refusé : ce n'est pas un plan de passe d'un Studio de Mon Studio.")
-    plan = c.charger_plan(str(plan_chemin))
-    if plan.get('mode') != 'passe' or pathlib.Path(plan.get('studio') or '').expanduser().resolve() != studio:
-        raise ValueError("Refusé : ce plan n'est pas une passe de ce Studio.")
-    if plan.get('jugements'):
-        raise ValueError('Refusé : cette passe est déjà jugée.')
-    return {'inscrit': True, 'compte_rendu': c.cloturer(str(plan_chemin), jugements)}
-
-
-def conflits_trancher(arguments):
-    """The « Conflits » tab settles a case without a session (PM, 2026-11-27): only a Studio of projets.json (the
-    folder the page knows, as « projet » takes it). conflits.py writes, as the conflicts session does; the PM's name
-    (« tranché par ») is the one Mon Studio knows (projets.identite)."""
-    refuser_hors_de_la_page('conflits_trancher')
-    arguments = arguments or {}
-    dossier = arguments.get('dossier') or arguments.get('studio')
-    if not isinstance(dossier, str) or not dossier or len(dossier) > 1000:
-        raise ValueError("« dossier » (le Studio) est requis")
-    texte = arguments.get('texte')
-    if texte is not None and (not isinstance(texte, str) or len(' '.join(texte.split())) > 1000):
-        raise ValueError('« texte » : 1000 caractères au plus')
-    p = charger_projets()
-    c = p._charger_releve()
-    if c is None or not hasattr(c, 'onglet'):
-        raise ValueError('Refusé : conflits.py introuvable ou trop ancien (relancer l\'installation de Mon Studio).')
-    voulu = pathlib.Path(p.dossier_normal(dossier)).expanduser().resolve()
-    studios = {pathlib.Path(p.dossier_normal(s['dossier'])).expanduser().resolve() for s in (p.parc.lire_json(
-        p.parc.SORTIE / 'projets.json', {}) or {}).get('studios') or []
-        if isinstance(s, dict) and isinstance(s.get('dossier'), str)}
-    if voulu not in studios or not c.est_un_studio(voulu):
-        raise ValueError("Refusé : ce n'est pas un Studio de Mon Studio.")
-    if not hasattr(c, 'onglet_par_la_file'):
-        raise ValueError('Refusé : conflits.py trop ancien (relancer l\'installation de Mon Studio).')
-    # macOS refuses this process any change in Google Drive (2026-12-02): the click goes to a queue in ~/Mon Studio/.parc
-    # and is written to the Studio by a process that has the Drive (conflits.onglet_par_la_file). The register is read
-    # here when macOS allows it, else from Mon Studio's snapshot.
-    cle = p.dossier_normal(dossier)
-    entree = p.lire_instantane().get(cle) or next((v for k, v in p.lire_instantane().items()
-                                                   if os.path.realpath(k) == str(voulu)), {})
-    try:
-        base = c.registre.lire_existant(c.registre.chemin_du_studio(voulu))[0]
-    except OSError:
-        base = entree.get('conflits') if isinstance(entree.get('conflits'), str) else None
-        if base is None:
-            return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
-                    'erreur': "le registre du Studio ne peut pas être lu d'ici : tranche dans la session des conflits"}
-    try:
-        with CALCUL:   # one writer at a time with the board's computation, which reads the register
-            r = c.onglet_par_la_file(str(voulu), arguments.get('action'), arguments.get('cas'), arguments.get('choix'),
-                                     texte, p.identite(), base=base or '', garde_groupes=entree.get('conflits_groupes'),
-                                     garde_tickets=entree.get('conflits_tickets'))
-    except (PermissionError, getattr(c.registre, 'Illisible', OSError)) as exc:
-        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
-                'erreur': f"le registre du Studio ne peut pas être écrit d'ici ({exc}) : tranche dans la session des conflits"}
-    except getattr(c.registre, 'Change', RuntimeError) as exc:
-        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None,
-                'erreur': f'le registre est en cours d\'écriture ailleurs, réessaie dans un instant ({exc})'}
-    except getattr(c, 'PlanDUnAutreStudio', ()) as exc:
-        # A plan copied from another Studio: refused before any write (conflits.verifier_plan).
-        return {'ok': False, 'etat': None, 'a_la_main': [], 'tickets_en_file': None, 'erreur': str(exc)}
-    return r
 
 
 def noter(texte):
@@ -644,14 +510,6 @@ def _lignes():
     except Exception as exc:
         noter(f"matin · échec : {exc!r}")
         matin = None
-    # The global « Conflits » tab: one row per Studio with open cases, its new ones, its reminder. A failure costs only
-    # that tab (null).
-    try:
-        conflits = charger_projets().conflits_global((projets or {}).get('studios'), parc.fiches(cache),
-                                                    charger_projets().lire_instantane(), e.get('tableau'))
-    except Exception as exc:
-        noter(f"conflits global · échec : {exc!r}")
-        conflits = None
     # Le contenu est composé par parc.py, rechargé à chaud : le tableau évolue sans arrêter ce serveur.
     page = parc.pour_la_page(e)
     # The lines a click on an answer is checked against (repondre_session): only their closed choices go to a session.
@@ -684,7 +542,7 @@ def _lignes():
                                                                       if isinstance(x, dict) and x.get('titre')]
         except Exception as exc:
             noter(f"sans réponse · échec : {exc!r}")
-    return dict(page, liste_projets=projets, matin=matin, conflits=conflits, mise_en_route=mise_en_route,
+    return dict(page, liste_projets=projets, matin=matin, mise_en_route=mise_en_route,
                 plus_tard=plus_tard_actifs(maintenant), version=VERSION, **plus)
 
 
@@ -896,11 +754,6 @@ def projet(arguments):
     dossier = str((arguments or {}).get('dossier') or '')
     if not dossier or len(dossier) > 1000:
         raise ValueError('dossier de projet invalide')
-    vus = (arguments or {}).get('conflits_vus')
-    if vus is not None:
-        # The « Conflits » tab was shown up to case `vus`: no longer new (2026-11-27). The connector writes only Mon
-        # Studio, never the Drive.
-        charger_projets().noter_vus_onglet(dossier, vus)
     out = GARDE_PROJET.servir(dossier)
     # Read again each time, never kept with the view: the PM pins the page, the button must go at the next reading.
     return dict(out, page_epinglee=page_projet_epinglee(dossier)) if isinstance(out, dict) else out
@@ -926,14 +779,6 @@ def _projet(dossier):
         e = parc.construire(int(parc.os.environ.get('MON_STUDIO_JOURS', 7)), 7, maintenant, cache)
         parc.ecrire_atomique(parc.INTERNE / 'cache.json', json.dumps(cache, ensure_ascii=False))
     vue = parc.vue_projet_pour_la_page(e, dossier)
-    # The « Conflits » tab: the open cases of the Studio's register, read-only. A failure costs only that tab.
-    try:
-        pj = charger_projets()
-        vue['conflits'] = pj.conflits_du_projet(dossier, parc.fiches(cache), depuis_connecteur=True,
-                                                questions=pj._lignes_du_projet(e.get('tableau'), dossier))
-    except Exception as exc:
-        noter(f"conflits · échec : {exc!r}")
-        vue['conflits'] = None
     return dict(vue, version=VERSION)
 
 
@@ -2259,10 +2104,6 @@ def traiter(msg):
                 donnees = gabarit()
             elif nom == 'matin_ecrire':
                 donnees = matin_ecrire(params.get('arguments'))
-            elif nom == 'conflits_juger':
-                donnees = conflits_juger(params.get('arguments'))
-            elif nom == 'conflits_trancher':
-                donnees = conflits_trancher(params.get('arguments'))
             elif nom == 'slack_ouvertes':
                 p = charger_projets()
                 donnees = {'pm': p.identite() or '', 'lignes': p.slack_ouvertes()}

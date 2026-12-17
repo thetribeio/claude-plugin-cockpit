@@ -223,8 +223,6 @@ class Page(unittest.TestCase):
         out = self.run_page(outils=['lignes', 'clore'])
         for title in ('Envoyer le devis', 'Caler le point', 'Relire &lt;le&gt; planning'):
             self.assertEqual(out['tableau'].count('<span class="titre">' + title), 1)
-            self.assertNotIn(title, out['projets'])
-        self.assertTrue(out['projetsHidden'], 'a project with requests only leaves the Projets block')
 
     def test_ouvrir_only_to_the_mail_session_of_its_studio(self):
         liste = self.liste(int(time.time() * 1000))

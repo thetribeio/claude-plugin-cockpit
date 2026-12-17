@@ -77,13 +77,12 @@ class EveryNeedIsMetOrSetAside(unittest.TestCase):
 
     def test_2_nothing_clears_a_session_any_more(self):
         # the only PreToolUse allowed are the model controls on launches (0.3.12: the scale too), which clear nothing,
-        # and the stop before writing outside the Studio (conflits à chaud), which only asks a question first
+        # and nothing else
         pre = [(m, c) for e, m, c in commands() if e == 'PreToolUse']
         self.assertEqual([m for m, c in pre][:2], ['mcp__ccd_session__start_session|Agent'] * 2)
         self.assertIn('hooks/modele_lancement.py', pre[0][1])
         self.assertIn('hooks/bareme_modele.py', pre[1][1])
-        self.assertEqual(len(pre), 3)
-        self.assertIn('hooks/conflits_arret.py', pre[2][1])
+        self.assertEqual(len(pre), 2)
         self.assertFalse((ROOT / 'hooks' / 'remise_a_zero.py').exists())
 
     def test_3_the_tools_of_mon_studio_go_to_its_folder(self):
@@ -257,15 +256,13 @@ class NoOutsideDependency(unittest.TestCase):
                          if self.TRIBE.search(line)]
         self.assertEqual(findings, [])
 
-    def test_the_skills_are_the_five_announced(self):
+    def test_the_skills_are_the_two_announced(self):
         self.assertEqual(sorted(p.parent.name for p in (ROOT / 'skills').glob('*/SKILL.md')),
-                         ['conflits', 'conflits-rattrapage', 'mon-studio', 'point', 'questions-client'])
+                         ['mon-studio', 'point'])
         allowed = (ROOT / '.github' / 'auto-invocable-skills').read_text(encoding='utf-8')
         self.assertNotRegex(allowed, r'(?m)^mon-studio\b')
-        # 2026-11-27: /cockpit:conflits treats the open cases, free; only the paid survey stays locked.
-        self.assertRegex(allowed, r'(?m)^conflits\s')
-        self.assertNotRegex(allowed, r'(?m)^conflits-rattrapage\b')
-        # 2026-11-30: questions-client has only its survey (step 1 of 4): typed by the PM until Eric decides otherwise.
+        # 2026-12-17 (0.2.0): the conflicts and the client questions left for the plugin conflits.
+        self.assertNotRegex(allowed, r'(?m)^conflits')
         self.assertNotRegex(allowed, r'(?m)^questions-client\b')
 
 

@@ -5,7 +5,7 @@
 // value] to click in order), `frais` (the field of that name of « lignes »: false for a board the connector computes
 // again), `lancerMs` (the page's timers of that delay are run once the board is shown), `puisFrais` (the same board comes
 // again with `frais: true`, or with the lines `puisLignes`; `redessine` says if the board was drawn again), `deciderErreur` and `repondreErreur` (the error code the tool « decider » or « repondre »
-// throws), `repondre` (what « repondre » returns, Q40: { mode, raison, texte, clic }), `anciennes` (the « Anciennes » lines of the board), `reclassement` (true: the switch of the reclassement button is on), `lire` (what the tool « lire » returns) and `lireErreur`, `trancher` (action → what « conflits_trancher » returns) and `trancherErreurs` (action → error code), and in `cliquer` ['@saisir', attribute, value, text] types in a field. Prints a JSON of what the page shows and of the tool calls it made.
+// throws), `repondre` (what « repondre » returns, Q40: { mode, raison, texte, clic }), `anciennes` (the « Anciennes » lines of the board), `reclassement` (true: the switch of the reclassement button is on), `lire` (what the tool « lire » returns) and `lireErreur`, and in `cliquer` ['@saisir', attribute, value, text] types in a field. Prints a JSON of what the page shows and of the tool calls it made.
 // The page as the app runs it (option B, Q13): the shell (page-epinglee.html) asks the connector's `gabarit` tool for
 // the served code (page-servie.html), then runs it in a <script> filled by textContent. The file given is either one;
 // the other is taken next to it, or from the plugin's assets. `gabaritErreur` (an error code) or `gabaritVide` (an
@@ -52,8 +52,6 @@ const mcp = {
     if (outil === 'decider' && entree.deciderErreur) { const e = new Error('refusé'); e.code = entree.deciderErreur; throw e; }
     if (outil === 'repondre' && entree.repondreErreur) { const e = new Error('session partie'); e.code = entree.repondreErreur; throw e; }
     if (outil === 'ouvrir' && entree.ouvrirErreur) { const e = new Error('échec'); e.code = entree.ouvrirErreur; throw e; }
-    if (outil === 'conflits_trancher' && (entree.trancherErreurs || {})[args.action]) { const e = new Error('refusé'); e.code = entree.trancherErreurs[args.action]; throw e; }
-    if (outil === 'conflits_trancher') return { payload: (entree.trancher || {})[args.action] || { ok: true, a_la_main: [] } };
     if (outil === 'attentes') return { payload: entree.attentes || { actif: false, attentes: [] } };
     if (outil === 'repondre' && entree.repondre) return { payload: entree.repondre };
     if (outil === 'projet') return { payload: entree.projet || { introuvable: true } };
@@ -84,7 +82,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
   const lignes = entree.lignes.map((l) => Object.assign({}, l, { depuis: l.depuis || now - 3600000 }));
   const page = { genere: now, pastilles_lues: true, lignes, anciennes: [], fils_rouges: entree.fils_rouges || [], projets: entree.projets || [],
     liste_projets: entree.liste_projets || null, matin: entree.matin || null, lecture_app: entree.lecture_app || undefined,
-    mise_en_route: entree.mise_en_route || undefined, conflits: entree.conflits, rangees: entree.rangees || [], a_ranger: entree.a_ranger || [], ranger_texte: entree.ranger_texte || '',
+    mise_en_route: entree.mise_en_route || undefined, rangees: entree.rangees || [], a_ranger: entree.a_ranger || [], ranger_texte: entree.ranger_texte || '',
     sans_action: entree.sans_action || [], plus_tard: entree.plus_tard || {}, reclassement: entree.reclassement || undefined, a_relancer: entree.a_relancer || undefined };
   if ('frais' in entree) page.frais = entree.frais;
   if (veilles.lignes) veilles.lignes({ type: 'data', result: { payload: page } });   // none when the code was not served
@@ -113,7 +111,6 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
   await tick();
   const avant = (els.autorisations || {}).innerHTML || '';
   const tableauAvant = (els.boite || {}).innerHTML || '';
-  const projetsAvant = (els.projets || {}).innerHTML || '';
   const matinAvant = (els.matin || {}).innerHTML || '';
   for (const [attr, valeur, champ, texte] of entree.cliquer || []) {
     // ['@saisir', data attribute, value, typed text]: an input event on a field (the comment of a conflict), in turn.
@@ -128,7 +125,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
   const g = (id) => els[id] || {};
   console.log(JSON.stringify({
     blocHidden: !!g('bloc-autorisations').hidden, blocTitre: g('autorisations-titre').textContent || '',
-    compte: g('compte').textContent || '', ongletConflitsGlobalHidden: !!g('onglet-conflits').hidden, sans: g('sans').innerHTML || '',
+    compte: g('compte').textContent || '', sans: g('sans').innerHTML || '',
     clics: g('clics').innerHTML || '', anciennes: g('anciennes').innerHTML || '', anciennesRepliees: (g('anciennes').style || {}).display === 'none',
     anciennesHidden: !!g('bloc-anciennes').hidden,
     attendre: g('attendre').innerHTML || '', attendreHidden: !!g('bloc-attendre').hidden, attendreReplie: (g('attendre').style || {}).display === 'none',
@@ -139,12 +136,10 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
     studios: g('studios').innerHTML || '', projetCache: g('bloc-projet').hidden !== false, projetNom: g('projet-nom').textContent || '',
     projetQuestions: g('projet-questions').innerHTML || '', projetSujets: g('projet-sujets').innerHTML || '',
     projetTiers: g('projet-bloc-tiers').hidden === false ? g('projet-tiers').innerHTML : '', projetJournal: g('projet-journal').innerHTML || '',
-    projetConflits: g('projet-conflits').hidden === false ? g('projet-conflits').innerHTML : '', projetConflitsBrut: g('projet-conflits').innerHTML || '',
-    projetLigneConflits: g('projet-ligne-conflits').hidden === false ? g('projet-ligne-conflits').innerHTML : '',
-    ongletConflits: g('projet-onglet-conflits').innerHTML || '', projetPrincipalHidden: !!g('projet-principal').hidden,
+    projetPrincipalHidden: !!g('projet-principal').hidden,
     projetEpingler: g('projet-epingler').hidden === false ? g('projet-epingler').innerHTML : '',
     boiteCachee: (g('boite').style || {}).display === 'none',
-    projets: g('projets').innerHTML || '', projetsAvant, projetsHidden: !!g('bloc-projets').hidden,
+
     matin: g('matin').innerHTML || '', matinAvant, matinHidden: !!g('bloc-matin').hidden,
     ongletsHidden: !!g('onglets').hidden, ongletMatin: g('onglet-matin').innerHTML || '',
     ongletMatinLabel: (g('onglet-matin').attrs || {})['aria-label'] || '',

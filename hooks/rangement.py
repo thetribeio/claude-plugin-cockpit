@@ -115,7 +115,10 @@ HEURES_OUVERTE_PM = 24     # idle hours before a session the PM opened is put to
 # sentence ending the message counts, with at most « pour l'instant » around it: not under a condition (« Si…, rien à
 # faire de ton côté »), nor with an exception (« …, sauf Q22 »).
 RIEN_A_FAIRE = re.compile(r"(?i)\brien\s+(?:de\s+nouveau\s+|d['’]autre\s+)?à\s+faire\s+de\s+ton\s+côté\b"
-                          r"|\bnothing\s+(?:else\s+)?(?:to\s+do|needed|required)\s+(?:on|from)\s+your\s+(?:side|end)\b")
+                          r"|\bnothing\s+(?:else\s+)?(?:to\s+do|needed|required)\s+(?:on|from)\s+your\s+(?:side|end)\b"
+                          # « Rien à trancher de plus à ce stade. »: the same closing, said about the decisions.
+                          r"|\brien\s+(?:de\s+plus\s+|d['’]autre\s+)?à\s+(?:trancher|décider|valider|arbitrer)(?:\s+de\s+plus)?\b"
+                          r"|\bnothing\s+(?:else\s+)?to\s+(?:decide|validate)\b")
 RIEN_AUTOUR = re.compile(r"(?i)^(?:[\s,]*(?:pour\s+l['’]instant|pour\s+le\s+moment|d['’]ici\s+là|à\s+ce\s+stade"
                          r"|maintenant|aujourd['’]hui|ici|dans\s+cette\s+session|for\s+now))*[\s,.!…]*$")
 
@@ -206,28 +209,68 @@ def question_ailleurs(f):
     return True
 
 
-def a_une_question(f, parc=None):
-    """True when the last message asks the PM something, or anything says an answer is awaited. A message that ends
-    with « Rien à faire de ton côté » prevails over the app's summary (`besoin`) and the priority of its words (`prio`):
-    both read « en attente » into messages that close that way (PM, 2026-11-30)."""
+# A sentence of an « À trancher » section that asks nothing (« Rien à trancher de plus à ce stade. », « Aucune. »):
+# the heading alone is not a question (PM, 2026-12-17: 19 sessions read « attend une réponse de toi » when they said
+# there was nothing left to decide).
+RIEN_A_TRANCHER = re.compile(r"(?i)\brien\s+(?:de\s+plus\s+|d['’]autre\s+)?(?:à\s+(?:trancher|décider|valider|arbitrer|faire)"
+                             r"|pour\s+(?:toi|le\s+moment))\b|\baucune?\b|\bnone\b"
+                             r"|\bnothing\s+(?:else\s+)?to\s+(?:decide|do)\b|\bpas\s+(?:de\s+question|à\s+trancher)\b")
+
+
+def gestes_sous_a_trancher(items):
+    """The unnumbered lines of an « À trancher » section that still ask something of the PM (read, check): the lines
+    left once the sentences that say « nothing to decide » are removed."""
+    restes = []
+    for it in items:
+        if it.get('num'):
+            continue
+        phrases = re.split(r'(?<=[.!?…])\s+', re.sub(r'[*_`>#]', '', it.get('suite') or '').strip())
+        # A short sentence only: « Aucune question, mais relis le devis. » still hands him something.
+        restes += [p for p in phrases if p.strip() and not (RIEN_A_TRANCHER.search(p) and len(p.split()) <= 9
+                                                              and not RIEN_SAUF.search(p))]
+    return restes
+
+
+def nature_attente(f, parc=None):
+    """'question' when an answer from the PM is awaited (a numbered question, a box, a final « ? »), 'geste' when
+    the message hands him something to do or read without asking, None when nothing awaits him. Only 'question' may be
+    called « attend une réponse »."""
     texte = f.get('texte') or ''
     if f.get('carte') or f.get('encadre'):
-        return True
+        return 'question'
     if not GESTES_MOTS.search(texte) and question_ailleurs(f):
-        return False
+        return None
     rien = finit_par_rien_a_faire(texte)
+    if parc is not None and texte:
+        items, ouverts = parc.a_trancher(texte)
+        if ouverts or any(it.get('num') for it in items):
+            return 'question'
+        # « À trancher » with only « Aucune. » or « Rien à trancher de plus » under it: the session says it is empty.
+        if QUESTION_MOTS.search(texte) and items and not gestes_sous_a_trancher(items) \
+                and not re.search(r"(?im)^\W*(?:encore ouvert|still open)\b", texte):
+            rien = True
     if not rien and (f.get('besoin') or f.get('prio') in (1, 2, 3, 4)):
-        return True
-    if QUESTION_MOTS.search(texte) or GESTES_MOTS.search(texte):
-        return True
+        return 'question' if f.get('prio') in (1, 2) or f.get('besoin') else 'geste'
+    if QUESTION_MOTS.search(texte):
+        # « Encore ouvert : l'étape 3 » (no number) is a question; so is any heading when the parc cannot be read.
+        if parc is None or re.search(r"(?im)^\W*(?:encore ouvert|still open)\b", texte):
+            return 'question'
+        # Under « À trancher », no numbered question (read above): what is left is a gesture, or nothing.
+        if gestes_sous_a_trancher(parc.a_trancher(texte)[0]):
+            return 'geste'
+    if GESTES_MOTS.search(texte):
+        return 'geste'
     paragraphes = [p for p in re.split(r'\n\s*\n', texte) if p.strip()]
     if paragraphes and re.sub(r"[\s*_`)\]»\"”'.]+$", '', paragraphes[-1]).endswith('?'):
-        return True
-    if parc is not None and texte:
-        numerotees, ouverts = parc.a_trancher(texte)
-        if numerotees or ouverts:
-            return True
-    return False
+        return 'question'
+    return None
+
+
+def a_une_question(f, parc=None):
+    """True when the last message awaits something from the PM, an answer or a gesture (see nature_attente). A message
+    that ends with « Rien à faire de ton côté » prevails over the app's summary (`besoin`) and the priority of its words
+    (`prio`): both read « en attente » into messages that close that way (PM, 2026-11-30)."""
+    return nature_attente(f, parc) is not None
 
 
 def juger(f, heures, maintenant, parc=None):
@@ -253,8 +296,11 @@ def juger(f, heures, maintenant, parc=None):
                        'erreur': 'arrêtée sur une erreur', 'main': 'un message attend la réponse de Claude'
                        }.get(etat, 'état du tour inconnu : doute')
     dort = question_dormante(f, maintenant, parc)
-    if not dort and a_une_question(f, parc):
-        return False, 'question ou action ouverte pour le PM'
+    attente = None if dort else nature_attente(f, parc)
+    if attente == 'question':
+        return False, 'question ouverte : elle attend une réponse du PM'
+    if attente:
+        return False, 'geste demandé au PM (lire, vérifier), sans question : elle n’attend pas de réponse'
     if RESTE_MOTS.search(f.get('texte') or ''):
         return False, 'son dernier message dit qu’il reste du travail'
     if f.get('au_tableau') and not dort and not finit_par_rien_a_faire(f.get('texte')) and not question_ailleurs(f):
@@ -1087,8 +1133,11 @@ def lister(heures=None, en_json=False, maintenant=None):
         reglages = lambda: (_r()[0], heures)   # noqa: E731 (a dry run with another threshold)
     lignes = releve(maintenant)
     if en_json:
+        # `attente`: 'question' (an answer is awaited: the only case to call « attend une réponse »), 'geste', or null.
+        parc = charger_parc()
         print(json.dumps([{'id': f['id'], 'titre': f['titre'], 'ranger': ok, 'raison': pourquoi,
-                           'sous': bool(f.get('parent') or f.get('jetable')), 'detachee': bool(f.get('detachee'))}
+                           'sous': bool(f.get('parent') or f.get('jetable')), 'detachee': bool(f.get('detachee')),
+                           'attente': nature_attente(f, parc) if f.get('etat') == 'attend' else None}
                           for f, ok, pourquoi in lignes], ensure_ascii=False, indent=1))
         return
     oui = [(f, p) for f, ok, p in lignes if ok]

@@ -357,7 +357,7 @@ class DraftPage(unittest.TestCase):
 
     def test_never_on_the_board_and_never_counted(self):
         out = self.run_page(matin=self.MATIN, outils=['lignes', 'clore'])
-        for zone in ('tableau', 'projets', 'studios', 'ongletMatin'):
+        for zone in ('tableau', 'studios', 'ongletMatin'):
             self.assertNotIn('brouillon', out[zone].lower(), zone)
             self.assertNotIn('Compte rendu', out[zone], zone)
         self.assertIn('<span class="pastille">3</span>', out['ongletMatin'])

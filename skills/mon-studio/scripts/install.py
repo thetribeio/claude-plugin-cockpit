@@ -133,10 +133,10 @@ projet » copies « épingle-moi le projet X »). `status` still lists the Studi
 [{dossier, nom}], and never asks for `publish_project_pages`. `page-projet --retirer` keeps the folder in
 `pages_projet_retirees`, so it never comes back; `page-projet <folder> <address>` takes it out of that list.
 
-The morning tasks' commands (2026-11-10): `apply --autorisations`, run only after the PM's go, adds to ~/.claude/settings.json `permissions.allow` the six rules of
+The morning tasks' commands (2026-11-10): `apply --autorisations`, run only after the PM's go, adds to ~/.claude/settings.json `permissions.allow` the five rules of
 SCRIPT_RULES (matin.py preparer and verifier, written exactly as the tasks' instructions run them, the connector's
-tools `slack_ouvertes` and `slack_juger` (the board's Slack lines), its tool `matin_ecrire`, which writes ~/Mon Studio/matin.json only, and its tool `conflits_juger`, which writes the Monday
-pass's decisions to a Studio's conflicts register only), only the missing ones, and removes the plugin's former
+tools `slack_ouvertes` and `slack_juger` (the board's Slack lines) and its tool `matin_ecrire`, which writes
+~/Mon Studio/matin.json only), only the missing ones, and removes the plugin's former
 rule (FORMER_RULES), after a dated copy of the file; nothing else of the file changes, and an unreadable file is left alone.
 `apply` without the flag (the hook's update at each version, `update`, `remove_server`) and `repair` never touch the
 file: a rule the PM removed is never written back without his go. `plan` announces it in one line, `disable` removes exactly these rules, and `status` gives `scriptRules`
@@ -167,10 +167,6 @@ CONNECTOR_SOURCE = SCRIPTS / 'mcp_mon_studio.py'
 PROJETS_SOURCE = SCRIPTS / 'projets.py'
 # The morning brief's reader (matin.py): loaded by projets.py, which the connector loads.
 MATIN_SOURCE = SCRIPTS / 'matin.py'
-# The conflicts register reader of the conflicts skill: loaded by projets.py for the project view's « Conflits » tab.
-REGISTRE_SOURCE = PLUGIN_ROOT / 'skills' / 'conflits' / 'scripts' / 'registre.py'
-# The conflicts survey, for the cost of a first check said on the board (PM, Q14, 2026-11-15): run without LLM.
-CONFLITS_SOURCE = PLUGIN_ROOT / 'skills' / 'conflits' / 'scripts' / 'conflits.py'
 # The pinned pages are a shell (page-epinglee.html: PROJET_FIXE, title, first paint, loader); the page's code
 # (page-servie.html: styles, markup, script) is served by the connector's `gabarit` tool from its copy in .parc (Q13).
 PAGE_SOURCE = SKILL / 'assets' / 'page-epinglee.html'
@@ -194,8 +190,6 @@ PROJETS_COPY = INTERNAL / 'projets.py'
 # The list by project's output: its `studios` are the Studios of this Mac, each with its folder and name.
 PROJETS_JSON = MON_STUDIO / 'projets.json'
 MATIN_COPY = INTERNAL / 'matin.py'
-REGISTRE_COPY = INTERNAL / 'registre_conflits.py'
-CONFLITS_COPY = INTERNAL / 'conflits.py'
 PAGE_CODE_COPY = INTERNAL / 'page-servie.html'
 # The marker the ingestion kit reads: present = Mon Studio is active and relays the kit's news,
 # so the kit stops inviting the PM to type « news ». Posed by apply/repair (and `page`) once the page is published,
@@ -215,13 +209,10 @@ CLAUDE_SETTINGS = HOME / '.claude' / 'settings.json'
 # the connector's tool `matin_ecrire`, never a shell heredoc (a JSON in a heredoc meets Claude Code's own checks, «
 # brace with quote character », before any rule; checked with `claude -p --permission-mode default`). A file tool
 # outside the task's folder waited on a prompt (10h56, a Write), and the app grants folder access only by hand.
-# The Monday pass of the conflicts (PM, Q18, 2026-11-15) runs inside the morning point: its judgments go to the
-# Studios' registers through the connector's tool `conflits_juger`, allowed the same way.
 # The midday check closes the Slack lines the PM answered in their thread (PM, Q6, 2026-11-17): it reads them with
 # `slack_ouvertes` and writes its judgments with `slack_juger`, which writes the board lines' state only.
 SCRIPT_RULES = [f'Bash(python3 ~/Mon\\ Studio/.parc/matin.py {cmd})' for cmd in ('preparer', 'verifier')] \
-    + ['mcp__mon-studio__matin_ecrire', 'mcp__mon-studio__conflits_juger',
-       'mcp__mon-studio__slack_ouvertes', 'mcp__mon-studio__slack_juger']
+    + ['mcp__mon-studio__matin_ecrire', 'mcp__mon-studio__slack_ouvertes', 'mcp__mon-studio__slack_juger']
 # The plugin's own rule of an earlier version (`matin.py ecrire` from matin.json.tmp): `apply --autorisations` and
 # `disable` remove it, exactly.
 FORMER_RULES = ['Bash(python3 ~/Mon\\ Studio/.parc/matin.py ecrire)']
@@ -233,16 +224,14 @@ FORMER_RULES = ['Bash(python3 ~/Mon\\ Studio/.parc/matin.py ecrire)']
 # have been denied since early November). It is part of the base installation, with no switch: a protection. `apply`
 # adds the missing ones after a dated copy and records in cockpit.json (`refus_poses`) the ones it added itself;
 # `disable` removes only those, never a rule the PM had already.
-# `conflits_trancher` (2026-11-27) settles a conflict from the tab of a project, on a click of the PM: the same refusal.
-ACTION_TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore',
-                'mcp__mon-studio__conflits_trancher']
+ACTION_TOOLS = ['mcp__mon-studio__repondre', 'mcp__mon-studio__decider', 'mcp__mon-studio__clore']
 APP_CONFIG = APP_SUPPORT / 'claude_desktop_config.json'
 APP_SESSIONS = APP_SUPPORT / 'claude-code-sessions'
 CHANTIERS = MON_STUDIO / 'chantiers'
 CONNECTOR_NAME = 'mon-studio'
 # The connector's tools the page declares (capabilities.mcp): a page declared with fewer is republished with all.
 PAGE_TOOLS = ['lignes', 'projet', 'ouvrir', 'autorisations', 'decider', 'attentes', 'repondre', 'clore', 'lire',
-              'conflits_trancher', 'gabarit']
+              'gabarit']
 CONNECTOR_PYTHON = '/usr/bin/python3'
 # The Terminal's Claude, which wakes a sleeping session (Q40); the app's own copy has no login usable outside the app.
 TERMINAL_CLAUDE = HOME / '.local' / 'bin' / 'claude'
@@ -543,10 +532,6 @@ def copies_to_install(force=False):
         return 'liste par projet absente'
     if not MATIN_COPY.exists():
         return 'point du matin absent'
-    if not REGISTRE_COPY.exists():
-        return 'registre des conflits absent'
-    if not CONFLITS_COPY.exists():
-        return 'relevé des conflits absent'
     if not PAGE_CODE_COPY.exists():
         return 'code de la page absent'
     state = read_json(STATE, None)
@@ -808,7 +793,7 @@ def setup_steps_state():
 
 
 def morning_step_items():
-    """The COSTS items of the morning step: the task, its check and the Monday pass of the conflicts it carries."""
+    """The COSTS items of the morning step: the task and its check."""
     return [c for c in COSTS if 'Point du matin' in c[0]]
 
 
@@ -829,8 +814,7 @@ def step(name):
     if name != 'matin':
         raise SystemExit('étape inconnue : matin ou terminal')
     lines = ['créerait, avec ton go, la tâche planifiée « Point du matin » (lundi au vendredi, 7h30, Sonnet) : elle lit '
-             'tes mails, Slack et ton agenda pour l\'onglet « Today » et, chaque matin, relit les conflits nouveaux des Studios '
-             'dont tu es PM, déjà vérifiés, ingestion automatique ou non',
+             'tes mails, Slack et ton agenda pour l\'onglet « Today »',
              'créerait sa vérification, « Point du matin · vérification » (lundi au vendredi, 11h, 14h et 17h au plus, '
              'Haiku ; Sonnet possible, bien plus cher) : elle range dans « réglé » ce qui a eu sa réponse et ferme au tableau les lignes Slack auxquelles tu as répondu dans le fil']
     rules = script_rules_state()
@@ -839,10 +823,9 @@ def step(name):
             if CLAUDE_SETTINGS.exists() else []
         n = len([r for r in SCRIPT_RULES if r not in allow])
         lines.append(f'ajouterait {n} autorisation{"s" if n > 1 else ""} pour ces tâches dans tes réglages Claude '
-                     f'({CLAUDE_SETTINGS}, copie gardée avant), sur les six dont elles ont besoin : les deux seules '
+                     f'({CLAUDE_SETTINGS}, copie gardée avant), sur les cinq dont elles ont besoin : les deux seules '
                      'commandes qu\'elles lancent, toutes du plugin, l\'outil « matin_ecrire » du connecteur mon-studio, '
-                     'qui n\'écrit que ~/Mon Studio/matin.json, son outil « conflits_juger », qui n\'écrit que le '
-                     'registre des conflits d\'un Studio, et ses outils « slack_ouvertes » et « slack_juger », '
+                     'qui n\'écrit que ~/Mon Studio/matin.json, et ses outils « slack_ouvertes » et « slack_juger », '
                      'qui ferment au tableau les lignes Slack auxquelles tu as répondu dans le fil')
     elif rules == 'unreadable':
         lines.append(f'laisserait {CLAUDE_SETTINGS}, illisible : les tâches demanderont leurs autorisations à leur '
@@ -881,8 +864,6 @@ def status():
         'connectorCopy': copy_state(CONNECTOR_COPY, CONNECTOR_SOURCE),
         'projetsCopy': copy_state(PROJETS_COPY, PROJETS_SOURCE),
         'matinCopy': copy_state(MATIN_COPY, MATIN_SOURCE),
-        'registreCopy': copy_state(REGISTRE_COPY, REGISTRE_SOURCE),
-        'conflitsCopy': copy_state(CONFLITS_COPY, CONFLITS_SOURCE),
         'pageCodeCopy': copy_state(PAGE_CODE_COPY, PAGE_CODE_SOURCE),
         'morningTask': morning_task_state(),
         'morningTaskPrompt': str(MORNING_PROMPT),
@@ -1042,16 +1023,16 @@ def plan():
         n = len([r for r in ACTION_TOOLS if r not in have])
         lines.append(f'refuserait aux sessions {n} geste{"s" if n > 1 else ""} qui ne sont qu\'à toi, sur la page : répondre à '
                      'une question (repondre), autoriser ou refuser une demande d\'outil (decider), fermer une ligne '
-                     f'(clore), trancher un conflit (conflits_trancher) ; une règle de refus ajoutée dans {CLAUDE_SETTINGS} (copie gardée avant, rien d\'autre n\'y '
+                     f'(clore) ; une règle de refus ajoutée dans {CLAUDE_SETTINGS} (copie gardée avant, rien d\'autre n\'y '
                      'change, « désactive Mon Studio » la retire). La page, elle, continue de les faire')
     elif s['actionsRefusees'] == 'present':
-        lines.append('garderait  le refus aux sessions de répondre, d\'autoriser, de fermer et de trancher à ta place, déjà dans tes réglages Claude')
+        lines.append('garderait  le refus aux sessions de répondre, d\'autoriser et de fermer à ta place, déjà dans tes réglages Claude')
     else:
         lines.append(f'laisserait {CLAUDE_SETTINGS}, illisible : le refus aux sessions de répondre à ta place resterait à poser à la main')
     lines.append('épinglerait une seule page, « Mon Studio » ; aucune page par projet : chaque projet garde sa « Vue '
                  'projet » dans la page, avec un bouton « Épingler cette page projet » pour celui que tu veux à part')
-    lines.append('ne poserait pas : le point du matin (deux tâches planifiées et leurs autorisations), le premier relevé '
-                 'des conflits de chaque Studio, la connexion du Claude du Terminal. Ce sont les étapes du bloc « Mise en '
+    lines.append('ne poserait pas : le point du matin (deux tâches planifiées et leurs autorisations), '
+                 'la connexion du Claude du Terminal. Ce sont les étapes du bloc « Mise en '
                  'route », en tête du tableau dès le premier jour, chacune avec son coût et son bouton, à faire quand tu '
                  'veux ou à écarter (« Pas pour moi »)')
     # Ce qui arrive dans chaque session avec ce go (test d'adoption du 2026-11-02 : rien sans être annoncé).
@@ -1116,15 +1097,8 @@ WEEK_USD = 14.5 * 100
 ACTIVE_DAYS = 5
 
 
-def _prices():
-    """$ per million tokens (input, output, cache read), from the plugin's one price list in the conflicts registre."""
-    spec = importlib.util.spec_from_file_location('registre_prix', REGISTRE_SOURCE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.PRIX
-
-
-PRICES = _prices()
+# $ per million tokens (input, output, cache read): the plugin's one price list (kept here since 0.2.0).
+PRICES = {'opus': (4.0, 20.0, 0.20), 'sonnet': (2.0, 10.0, 0.10), 'haiku': (0.10, 0.50, 0.01)}
 CACHE_WRITE = 1.25
 COSTS = [
     ('la page Mon Studio et le connecteur', 'scripts locaux, sans Claude', 0, 0, 0, 'opus'),
@@ -1141,13 +1115,6 @@ COSTS = [
      'mesuré le 2026-11-18, deux passages réels : 34 à 37 appels et 3,5 à 4 M tokens relus par passage pour 16 à 18 '
      'lignes Slack ouvertes ; le coût suit le nombre de lignes Slack ouvertes ; 3 passages au plus par jour',
      1_140_000, 375_000, 11_205_000, 'haiku'),
-    # The daily pass of the conflicts (PM, Q16, 2026-11-23), in the same run: only what it adds. Measured on 2026-11-23,
-    # two real Studios, one heavy day (Friday to Monday): 47 subjects judged by Sonnet, 148,000 tokens written, 314,000
-    # re-read, 14,000 output, 0.54 $; a usual day about a third of it.
-    ('la passe des conflits de chaque matin, dans « Point du matin » (Sonnet)',
-     'mesuré le 2026-11-23 sur deux Studios réels, un lundi chargé : 47 sujets jugés pour 0,54 dollar ; un jour ordinaire '
-     'environ le tiers ; rien un jour sans rien de nouveau ; 200 000 caractères d\'extraits au plus par matin',
-     50_000, 5_000, 105_000, 'sonnet'),
     ('/cockpit:point, une fois par jour', 'skill 1 600 tokens, sortie 250 à 1 250, réponse 500, 3 appels',
      2_850, 500, 285_000, 'sonnet'),
     ('le registre des questions, au démarrage', '700 tokens x 4,8 sessions d\'un Studio', 3_400, 0, 240_000, 'opus'),
@@ -1166,7 +1133,7 @@ UNMEASURED = [
     ('la vérification de la connexion du Claude du Terminal',
      'un `claude -p` court sur Haiku après l\'installation, gardé 6 h'),
     ('le chargement d\'un skill du cockpit, à chaque appel',
-     'environ 11 000 tokens pour /cockpit:mon-studio, 11 000 pour /cockpit:conflits, relus à chaque appel suivant de '
+     'environ 11 000 tokens pour /cockpit:mon-studio, relus à chaque appel suivant de '
      'la session qui l\'a appelé'),
     ('la publication des pages, à l\'installation puis à chaque version du plugin qui change la page',
      'la session qui publie relit chaque page : environ 63 000 tokens par page sur Sonnet, relevé le 2026-11-15, '
@@ -1179,12 +1146,6 @@ QUESTIONS_HIGH_READ = 2 * 335_000 * 13
 # for it. An estimate, not measured: no real pass has run on Sonnet.
 VERIF_PASSES = [(380_000, 140_000, 3_490_000), (380_000, 110_000, 3_980_000)]
 COSTS_THRESHOLDS = (0.5, 2.0)   # % of the week: one launch, normal use in a week (the maintainer's provisional thresholds)
-# The first relevé of a Studio's conflicts, once per Studio (a « Mise en route » step, each Studio with its own estimate
-# on its line): measured on a real Studio on 2026-11-18, 97 subjects, in the session's transcripts. Sub-agents (Sonnet),
-# then the conflicts session's calls that launched and received them (Opus): (item, written, output, read, model).
-FIRST_SURVEY_DATE = '2026-11-18'
-FIRST_SURVEY = [('les 11 sous-agents', 637_915, 32_779, 2_582_570, 'sonnet'),
-                ('la session des conflits', 181_165, 38_759, 6_847_719, 'opus')]
 
 
 def usd_of(written, output, read, model):
@@ -1235,7 +1196,6 @@ def cost_lines():
                  f'(seuil : {fr(COSTS_THRESHOLDS[0], 1)} %)')
     lines.append(f'  au plus, si chaque question coûte un aller-retour de plus à sa session : {fr(high, 2)} $ par jour, '
                  f'{fr(pct_week(high) * ACTIVE_DAYS, 1)} % par semaine')
-    lines.append(first_survey_line('  '))
     for item, basis in UNMEASURED:
         lines.append(f'  {item} : non mesuré ({basis})')
     return lines
@@ -1252,17 +1212,6 @@ def verif_sonnet_option():
     return (f'option Sonnet pour la vérification (estimation, non mesurée : aucun passage réel sur Sonnet) : mêmes volumes '
             f'au prix Sonnet, environ {fr(min(passes), 1)} à {fr(max(passes), 1)} $ par passage, {fr(usd, 1)} $ par jour '
             f'pour trois passages, {fr(pct_week(usd), 2)} % de la semaine par jour, {fr(week, 1)} % par semaine{over}')
-
-
-def first_survey_line(prefix):
-    """Once per Studio, outside the daily total: the first relevé of its conflicts, as measured."""
-    usd = sum(usd_of(*x[1:]) for x in FIRST_SURVEY)
-    tokens = sum(sum(x[1:4]) for x in FIRST_SURVEY)
-    read = sum(x[3] for x in FIRST_SURVEY)
-    return (f'{prefix}une fois par Studio, le premier relevé des conflits (sa ligne « Vérifier les conflits », si tu la fais) : '
-            f'mesuré le {FIRST_SURVEY_DATE} sur 97 sujets, {tokens_fr(tokens)} tokens (dont {tokens_fr(read)} relus en cache), '
-            f'{fr(usd, 2)} $, {fr(pct_week(usd), 2)} % de la semaine, plus environ 1 $ pour une vingtaine de décisions ; '
-            'chaque Studio a son estimation sur sa ligne')
 
 
 # The cost block Claude pastes unchanged before the go (eval installation-plan, 2026-11-10: presented in Claude's own
@@ -1289,7 +1238,6 @@ def paste_block():
     out.append(f'- Total : {tokens_fr(tokens)} tokens, {fr(usd, 2)} $ par jour, {fr(pct_week(usd) * ACTIVE_DAYS, 1)} % de '
                f'la semaine par semaine (seuil : {fr(COSTS_THRESHOLDS[1], 0)} %) ; sans le point du matin : {fr(base, 2)} $ '
                f'par jour, {fr(pct_week(base) * ACTIVE_DAYS, 1)} % de la semaine par semaine')
-    out.append(first_survey_line('- ').replace('- une fois', '- Une fois', 1))
     out.append(f'- 1 % de la semaine = {fr(WEEK_USD / 100, 1)} $ sur une place Team au budget relevé, que tout PM peut '
                'demander ; sur une offre plus petite, les mêmes dollars pèsent plus')
     out.append(PASTE_END)
@@ -1349,8 +1297,6 @@ def install_copies(lines, force=False):
         copy_atomic(CONNECTOR_SOURCE, CONNECTOR_COPY)
         copy_atomic(PROJETS_SOURCE, PROJETS_COPY)
         copy_atomic(MATIN_SOURCE, MATIN_COPY)
-        copy_atomic(REGISTRE_SOURCE, REGISTRE_COPY)
-        copy_atomic(CONFLITS_SOURCE, CONFLITS_COPY)
         copy_atomic(PAGE_CODE_SOURCE, PAGE_CODE_COPY)
     except OSError as exc:
         lines.append(f'ÉCHEC      calcul et connecteur dans {INTERNAL} : {exc}')
@@ -1563,6 +1509,61 @@ def remove_script_rules(lines):
                  f'(copie avant changement : {backup.name})')
 
 
+# 0.2.0: the conflicts left the cockpit for the plugin `conflits`. What the cockpit had put in place for them and nothing
+# uses any more is removed by every `apply` (what sync.py runs when the plugin's version changes) and `repair`. The
+# plugin `conflits` decides that « the cockpit carries the conflicts » when cockpit.json exists (not disabled) AND
+# .parc/conflits.py exists: removing that file is what hands over to it. Never touched here: .parc/conflits-file.json,
+# .parc/conflits-chaud/, .parc/projets-sources.json, projets.json, any Studio folder (the plugin reads them).
+FORMER_CONFLICTS_FILES = ('conflits.py', 'registre_conflits.py')
+FORMER_CONFLICTS_KEYS = ('conflits_a_chaud', 'conflits_arret')
+FORMER_CONFLICTS_ALLOW = ['mcp__mon-studio__conflits_juger']
+FORMER_CONFLICTS_DENY = ['mcp__mon-studio__conflits_trancher']
+
+
+def remove_former_conflicts(lines):
+    """Removes the conflicts' copies, switches and permission rules of the cockpit before 0.2.0. Idempotent, one line per
+    thing removed, nothing said when there is nothing to remove."""
+    for name in FORMER_CONFLICTS_FILES:
+        stem = name[:-3]
+        targets = [INTERNAL / name] + sorted((INTERNAL / '__pycache__').glob(f'{stem}.*.pyc'))
+        for path in targets:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                lines.append(f'ÉCHEC      retrait de {path} : {exc}')
+                continue
+            lines.append(f'retiré     {path} (les conflits sont dans le plugin « conflits »)')
+    state = read_json(STATE, None)
+    if isinstance(state, dict):
+        gone = [k for k in FORMER_CONFLICTS_KEYS if k in state]
+        stale = [r for r in state.get('refus_poses') or [] if r in FORMER_CONFLICTS_DENY] \
+            if isinstance(state.get('refus_poses'), list) else []
+        if gone or stale:
+            for k in gone:
+                state.pop(k, None)
+            if stale:
+                state['refus_poses'] = [r for r in state['refus_poses'] if r not in stale]
+            write_atomic(STATE, json.dumps(state, ensure_ascii=False, indent=2) + '\n')
+            lines.append(f'retiré     de {STATE} : {", ".join(gone + stale)}')
+    settings = read_json(CLAUDE_SETTINGS, None) if CLAUDE_SETTINGS.exists() else None
+    perms = settings.get('permissions') if isinstance(settings, dict) else None
+    if not isinstance(perms, dict):
+        return
+    drops = {'allow': FORMER_CONFLICTS_ALLOW, 'deny': FORMER_CONFLICTS_DENY}
+    present = {k: [r for r in v if isinstance(perms.get(k), list) and r in perms[k]] for k, v in drops.items()}
+    if not any(present.values()):
+        return
+    backup = backup_settings()
+    for k, rules in present.items():
+        if rules:
+            perms[k] = [r for r in perms[k] if r not in rules]
+    write_settings(settings)
+    lines.append(f'retiré     de {CLAUDE_SETTINGS} les règles des outils des conflits '
+                 f'({", ".join(r for rs in present.values() for r in rs)}), copie avant changement : {backup.name}')
+
+
 # Every path the installer writes is a macOS one (~/Library/Application Support/Claude, launchd, /usr/bin/python3):
 # under Windows or Linux, apply and disable stop before touching anything (2026-11-09, point 7 of the review).
 MAC_ONLY = ("Mon Studio s'installe sur Mac seulement : ses chemins (le dossier de l'app dans ~/Library, launchd) sont "
@@ -1586,6 +1587,7 @@ def apply(with_connector=False, force=False, script_rules=False):
     remove_server(lines)
     install_local_files(lines)
     ok = install_copies(lines, force=force)
+    remove_former_conflicts(lines)
     if script_rules:
         allow_script_rules(lines)
     if with_connector:
@@ -1823,7 +1825,7 @@ def remove_connector(lines):
 def remove_copies(lines):
     # The question tools serve the projects' registers, and lignes-brutes.py loads parc.py: they stay while
     # ~/Mon Studio/chantiers exists, and the question hook with them.
-    copies = [CONNECTOR_COPY, PROJETS_COPY, MATIN_COPY, REGISTRE_COPY, CONFLITS_COPY, PAGE_CODE_COPY]
+    copies = [CONNECTOR_COPY, PROJETS_COPY, MATIN_COPY, PAGE_CODE_COPY]
     if CHANTIERS.exists():
         lines.append(f'gardé      outils des projets et calcul dans {INTERNAL} ({CHANTIERS} existe)')
     else:
@@ -1868,8 +1870,7 @@ def disable():
     for task, path in (('point-du-matin', MORNING_TASK), ('point-du-matin-verif', MORNING_CHECK_TASK)):
         if path.exists():
             lines.append(f'à faire    supprimer la tâche planifiée « {task} » dans l\'app (delete_scheduled_task) : '
-                         'sinon elle tourne encore chaque jour ouvré'
-                         + (', avec la passe quotidienne des conflits' if task == 'point-du-matin' else ''))
+                         'sinon elle tourne encore chaque jour ouvré')
     for task in former_conflicts_tasks():
         lines.append(f'à faire    supprimer l\'ancienne tâche des conflits « {task} » dans l\'app (delete_scheduled_task)')
     if connector_removed:

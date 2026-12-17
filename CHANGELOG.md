@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 · 2026-12-17 · les conflits et les questions au client quittent le cockpit
+
+- Les conflits entre les sources d'un Studio et les questions au client sont désormais dans le plugin `conflits` (`/conflits:ouvrir`, `/conflits:questions-client`). Le cockpit n'en porte plus rien : plus d'onglet Conflits dans Mon Studio, plus de ligne « Vérifier les conflits », plus de relecture des conflits dans le point du matin, plus de conflit posé pendant le travail ni d'arrêt avant un envoi dans Jira ou Figma. `/cockpit:conflits`, `/cockpit:conflits-rattrapage` et `/cockpit:questions-client` disparaissent.
+- À la mise à jour, le cockpit retire ce qu'il avait posé pour les conflits et que plus rien n'utilise : ses copies du relevé dans Mon Studio, ses deux réglages, les deux autorisations des outils des conflits. Le retrait du relevé passe la main au plugin `conflits`, qui reprend une fois les décisions restées en attente. Les registres des Studios et la file d'attente ne sont pas touchés.
+- Le point du matin et Mon Studio coûtent moins : la passe des conflits sort du coût annoncé.
+- Repris du correctif publié le 17/12 sur le dépôt (« À trancher : rien » n'est plus une question) : un message qui finit par « Rien à trancher de plus à ce stade. » (ou « Aucune. » sous « À trancher ») ne fait plus une ligne de demande dans Mon Studio, et la session n'est plus gardée pour une question. Une section « À trancher » avec seulement un geste (« à relire en lot ») est gardée comme un geste. Seule une vraie question s'écrit « attend une réponse » ; `rangement.py lister --json` porte `attente` (`question`, `geste` ou `null`).
+
 ## 0.1.10 · 2026-12-17 · installation plus claire, réponses moins bavardes, une seule page épinglée
 
 Retour d'un PM qui l'avait essayé puis retiré : page vide après l'installation, sessions bavardes, une page par projet.

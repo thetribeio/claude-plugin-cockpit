@@ -106,16 +106,13 @@ class PasteBlock(PlanCosts):
         end = self.lines.index(self.i.PASTE_END)
         self.assertEqual(end, len(self.lines) - 1)
         block = self.lines[start + 1:end]
-        self.assertEqual(len(block), len(self.i.COSTS) + 4, 'a header, one line per item, the total, the first relevé, the seat')
+        self.assertEqual(len(block), len(self.i.COSTS) + 3, 'a header, one line per item, the total, the seat')
         for line, c in zip(block[1:], self.i.COSTS):
             self.assertTrue(line.startswith(f'- {c[0]} : '), line)
             if sum(c[2:5]):
                 self.assertRegex(line, r'[\d ,M]+ tokens \(dont [\d ,M]+ relus en cache\), \d+,\d+ \$, \d+,\d+ % de la semaine')
         self.assertIn('sur une offre plus petite, les mêmes dollars pèsent plus', block[-1])
-        self.assertRegex(block[-3], r'^- Total : [\d ,M]+ tokens, \d+,\d+ \$ par jour, \d+,\d+ % de la semaine par semaine')
-        # Once per Studio, outside the daily total: the first relevé of the conflicts, as measured (2026-11-18).
-        self.assertRegex(block[-2], r'^- Une fois par Studio, le premier relevé des conflits .* [\d ,M]+ tokens \(dont [\d ,M]+ relus '
-                                    r'en cache\), 5,23 \$, 0,36 % de la semaine')
+        self.assertRegex(block[-2], r'^- Total : [\d ,M]+ tokens, \d+,\d+ \$ par jour, \d+,\d+ % de la semaine par semaine')
 
     def test_the_skill_says_to_paste_it_unchanged(self):
         skill = (ROOT / 'skills' / 'mon-studio' / 'SKILL.md').read_text(encoding='utf-8')

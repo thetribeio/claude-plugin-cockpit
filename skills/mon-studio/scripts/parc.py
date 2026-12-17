@@ -962,6 +962,9 @@ FEU = re.compile(r"""(?ix)
 NEGATION = re.compile(r"(?i)\brien\s+(?:(?:de\s+nouveau\s+)?à\s+faire|de\s+ton|d['’]autre|n['’]attend|ne\s+t['’]attend)|\bplus\s+rien\s+à\b"
                       r"|\baucun(?:e)?\s+(?:action|geste|retour|décision)\b|^possible\s+ensuite\b"
                       r"|\bpas\s+(?:à|pour)\s+(?:trancher|décider|valider|arbitrer)\b"
+                      # « Rien à trancher de plus à ce stade. » under « À trancher »: the session says it asks nothing.
+                      r"|\brien\s+(?:de\s+plus\s+)?à\s+(?:trancher|décider|valider|arbitrer)\b"
+                      r"|\bnothing\s+(?:else\s+)?to\s+(?:decide|validate)\b"
                       r"|\bpas\s+besoin\b|\bn['’]a\s+(?:pas|plus)\s+besoin\b|\bsans\s+(?:rien|action)\b|\bpas\s+de\s+feu\s+vert\b"
                       r"|\bsi\s+(?:ce\s+n['’]est\s+pas\s+le\s+cas|ça\s+ne\s+(?:marche|fonctionne|va)\s+pas|quelque\s+chose\s+(?:cloche|coince|ne\s+va\s+pas)"
                       r"|tu\s+(?:vois|as|rencontres)\s+(?:un|une)\s+(?:souci|problème|erreur|bug))")
@@ -1760,7 +1763,7 @@ def rappels_en_phrase(texte):
             annonce = None
             continue
         # Une phrase qui porte le lien d'une session (2026-11-25 : « [Cockpit · réparer la détection continue des
-        # conflits](#local_…) attend toujours tes réponses à ses questions Q40 à Q43 ») relaie les questions de
+        # erreurs](#local_…) attend toujours tes réponses à ses questions Q40 à Q43 ») relaie les questions de
         # cette autre session, qui a ses propres lignes : ce ne sont pas celles de la session qui l'écrit.
         if LIEN_SESSION.search(p):
             annonce = None
@@ -3138,7 +3141,7 @@ def suivi_session(entrees):
             contenu = (o.get('message') or {}).get('content')
             nature = nature_user(o)
             if nature == 'humain' and not INTERRUPTION.match(texte_de(contenu)):
-                # Sans les notes de l'app en tête (« Linked sessions now : q18-conflits = … ») : pas ses mots.
+                # Sans les notes de l'app en tête (« Linked sessions now : q18-recette = … ») : pas ses mots.
                 mots = NOTE_APP.sub('', texte_de(contenu))
                 pm.append([horodatage(o) or 0, numeros_cites(mots), None])
                 nums, seul = faits_dans(mots)
