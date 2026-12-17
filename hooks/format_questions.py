@@ -131,6 +131,22 @@ def sans_fin(parc, texte, a_travaille=True):
     return not (FIN_FR.search(dernier) or FIN_EN.search(dernier) or parc.rien_a_faire(dernier))
 
 
+RIEN_CONTREDIT = ("Mon Studio : ton message finit par « Rien à faire de ton côté » mais demande quelque chose au PM : « {phrase} ». "
+                  "Le PM cesse de lire dès qu'il voit cette ligne. Soit la demande est réelle : mets-la sous « À trancher » "
+                  "(« Qn · <titre court> : <la question> », avec ses options) et retire « Rien à faire de ton côté » ; soit elle "
+                  "ne l'est pas : reformule-la sans la poser au PM. Reposte seulement la fin du message corrigée.")
+
+
+def contredit_rien(parc, texte):
+    """The first sentence that asks the PM something in a message whose last paragraph says « Rien à faire de ton
+    côté », else None."""
+    t = re.sub(r"(?s)```.*?```|~~~.*?~~~", '', texte or '').strip()
+    dernier = re.split(r'\n\s*\n', t)[-1] if t else ''
+    if not (FIN_FR.search(dernier) or FIN_EN.search(dernier) or parc.rien_a_faire(dernier)):
+        return None
+    return parc.demande_sous_rien(t)
+
+
 def session_attendue(parc, entree, cache=None):
     """False for a session nobody reads turn by turn: a scheduled task (its card has `scheduledTaskId`, or its first
     message opens with `<scheduled-task`) or a session launched by another session and not detached from it (it ends
@@ -216,6 +232,13 @@ def main():
             noter(entree, 0, ['sans_fin'], relance)
             if not relance:
                 sys.stdout.write(json.dumps({'decision': 'block', 'reason': SANS_FIN}, ensure_ascii=False))
+        return 0
+    phrase = contredit_rien(parc, texte)
+    if phrase and etat().get('controle_fin_de_tour') is not False and session_attendue(parc, entree):
+        noter(entree, 0, ['rien_contredit'], relance)
+        if not relance:
+            sys.stdout.write(json.dumps({'decision': 'block', 'reason': RIEN_CONTREDIT.format(phrase=phrase[:200])},
+                                        ensure_ascii=False))
         return 0
     if not re.search(r'Q\d', texte):
         return 0

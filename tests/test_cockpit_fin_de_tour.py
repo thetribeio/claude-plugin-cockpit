@@ -178,5 +178,41 @@ class Hook(unittest.TestCase):
         self.assertIn('controle-fin-de-tour', (ROOT / 'skills/mon-studio/scripts/install.py').read_text(encoding='utf-8'))
 
 
+class RienContredit(unittest.TestCase):
+    """PM, 2026-12-17: he stops reading a session as soon as it says « Rien à faire de ton côté »: that line must be true."""
+    DEMANDE = LONG + "\n\nTu valides le texte du mail ?\n\nRien à faire de ton côté."
+    GO = LONG + "\n\nJ'attends ton go pour l'envoyer.\n\nRien à faire de ton côté."
+
+    def test_a_prose_ask_above_the_closing_line_is_found(self):
+        self.assertIn('Tu valides', fq.contredit_rien(parc, self.DEMANDE))
+        self.assertIn("J'attends ton go", fq.contredit_rien(parc, self.GO))
+        self.assertIn('Tu valides', fq.contredit_rien(parc, self.DEMANDE.replace('Rien à faire', 'Nothing to do on your side. Rien à faire')))
+
+    def test_a_clean_closing_is_left_alone(self):
+        for t in (LONG + "\n\nRien à faire de ton côté.",
+                  LONG + "\n\n> Tu valides ?\n\nRien à faire de ton côté.",          # a quotation
+                  LONG + "\n\nLe test « passe ? » est vert.\n\nRien à faire de ton côté.",
+                  LONG + "\n\n```\nTu valides ?\n```\n\nRien à faire de ton côté.",
+                  BLOC,                                                                   # a real « À trancher » block
+                  LONG + "\n\nTu valides le texte ?"):                                  # no closing line: sans_fin's case
+            self.assertIsNone(fq.contredit_rien(parc, t), t)
+
+    def test_the_hook_sends_it_back_once(self):
+        out, journal = Hook.run_hook(Hook(), self.DEMANDE)
+        r = json.loads(out)
+        self.assertEqual(r['decision'], 'block')
+        self.assertIn('Tu valides le texte du mail', r['reason'])
+        self.assertEqual(journal[0]['ecarts'], ['rien_contredit'])
+        self.assertEqual(Hook.run_hook(Hook(), self.DEMANDE, stop_hook_active=True)[0], '')
+        self.assertEqual(Hook.run_hook(Hook(), self.DEMANDE, state={'controle_fin_de_tour': False}), ('', []))
+
+    def test_rangement_keeps_such_a_session(self):
+        rg = importlib.util.module_from_spec(importlib.util.spec_from_file_location('rg_rien', ROOT / 'hooks' / 'rangement.py'))
+        rg.__spec__.loader.exec_module(rg)
+        f = {'texte': self.DEMANDE, 'prio': None, 'carte': False, 'encadre': False, 'besoin': False}
+        self.assertEqual(rg.nature_attente(f, parc), 'question')
+        self.assertIsNone(rg.nature_attente(dict(f, texte=LONG + "\n\nRien à faire de ton côté."), parc))
+
+
 if __name__ == '__main__':
     unittest.main()
