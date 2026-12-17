@@ -128,8 +128,11 @@ class ShellInAFakeBrowser(unittest.TestCase):
         for entree in ({'lignes': [], 'gabaritErreur': 'not_in_manifest'}, {'lignes': [], 'gabaritVide': True}):
             out = self.run_page(SHELL, entree)
             self.assertEqual((out['injectes'], out['veilles']), ([], []))
-            self.assertIn('Mon Studio ne répond pas sur ce Mac', out['coquillePanne'])
-            self.assertIn('connecteur « mon-studio »', out['coquillePanne'])
+            # 0.1.10: right after the installation the app has not started the connector yet; the shell gives the
+            # last step (restart the app), not an error.
+            self.assertEqual("Dernière étape : quitte et rouvre l'app (Cmd+Q).", out['coquillePanne'])
+            self.assertIn('class="etape"', out['coquille'])
+            self.assertNotIn('class="panne"', out['coquille'])
 
 
 class Install(Base):

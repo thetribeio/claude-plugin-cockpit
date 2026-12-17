@@ -167,10 +167,17 @@ class InformationLeaves(unittest.TestCase):
         self.assertFalse(parc.demande_au_pm("L'inventaire des ateliers est rendu."))
 
 
-def transcript(dossier, texte):
+def transcript(dossier, texte, outil=False):
+    """outil=True: the turn called a tool (assistant tool_use, then a tool_result in a `user` line) before the answer."""
     now = dt.datetime.now(dt.timezone.utc)
-    lignes = [{'type': 'user', 'timestamp': (now - dt.timedelta(seconds=60)).isoformat(), 'message': {'role': 'user', 'content': 'Avance.'}},
-              {'type': 'assistant', 'timestamp': now.isoformat(),
+    lignes = [{'type': 'user', 'timestamp': (now - dt.timedelta(seconds=60)).isoformat(), 'message': {'role': 'user', 'content': 'Avance.'}}]
+    if outil:
+        lignes += [{'type': 'assistant', 'timestamp': (now - dt.timedelta(seconds=40)).isoformat(),
+                    'message': {'id': 'm0', 'role': 'assistant', 'stop_reason': 'tool_use',
+                                'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Read', 'input': {}}]}},
+                   {'type': 'user', 'timestamp': (now - dt.timedelta(seconds=30)).isoformat(),
+                    'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}}]
+    lignes += [{'type': 'assistant', 'timestamp': now.isoformat(),
                'message': {'id': 'm1', 'role': 'assistant', 'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': texte}]}}]
     p = pathlib.Path(dossier) / 't.jsonl'
     p.write_text(''.join(json.dumps(o, ensure_ascii=False) + '\n' for o in lignes), encoding='utf-8')
@@ -287,9 +294,20 @@ class Rule(unittest.TestCase):
 
     def test_rule_two_says_the_format(self):
         for mots in ('60 caractères au plus', '<la question précise>', '**<libellé de 4 mots au plus>**',
-                     '« (recommandé) »', 'Si tu ne fais rien', 'règle 10'):
+                     '« (recommandé) »', 'Si tu ne fais rien', 'vrai choix', 'règle 10'):
             self.assertIn(mots, self.TEXTE)
         self.assertNotIn('titrées en quelques mots', self.TEXTE)
+
+    def test_encore_ouvert_is_one_compact_line_per_question(self):
+        regle5 = self.TEXTE.split('\n5. ', 1)[1].split('\n6. ', 1)[0]
+        self.assertIn('Q4 · Envoyer à Florian : 1 tel quel / 2 attendre', regle5)
+        self.assertIn('oui / non', regle5)
+        self.assertNotIn('son titre en clair', regle5)
+
+    def test_pourquoi_only_for_a_real_choice(self):
+        regle2 = self.TEXTE.split('\n3. ', 1)[0]
+        self.assertIn('seulement pour un vrai choix entre options', regle2)
+        self.assertIn('jamais pour un oui ou non', regle2)
 
     def test_its_example_passes_the_hook(self):
         exemple = self.TEXTE.split('Exemple :', 1)[1].split('»\n', 1)[0].replace('« ', '', 1)

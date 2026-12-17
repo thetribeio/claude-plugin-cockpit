@@ -154,6 +154,36 @@ def debut_du_tour(transcript):
     return None
 
 
+def outil_dans_le_tour(transcript):
+    """True when this turn called a tool: an assistant line (not a sub-agent's) with a `tool_use` block, written after
+    the PM's last real message. A `tool_result` comes in a `user` line that is not the PM: same reading as
+    debut_du_tour. False when nothing is found."""
+    try:
+        with open(transcript, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            taille = f.tell()
+            f.seek(max(0, taille - 4_000_000))
+            lignes = f.read().decode('utf-8', errors='replace').splitlines()
+    except (OSError, TypeError):
+        return False
+    for brut in reversed(lignes):
+        try:
+            o = json.loads(brut)
+        except ValueError:
+            continue
+        if not isinstance(o, dict) or o.get('isSidechain'):
+            continue
+        msg = o.get('message') or {}
+        contenu = msg.get('content') if isinstance(msg, dict) else None
+        if o.get('type') == 'assistant':
+            if isinstance(contenu, list) and any(isinstance(b, dict) and b.get('type') == 'tool_use' for b in contenu):
+                return True
+        elif o.get('type') == 'user' and not o.get('isMeta') and not o.get('isCompactSummary'):
+            texte = texte_de(contenu)
+            if texte is not None and texte.strip() and not texte.lstrip().startswith(SYSTEME):
+                return False   # the PM's last real message: the turn starts here
+    return False
+
 def options_de(a):
     """['1', '2', …] for a decision: the numbered options of its detail (« 1. … 2. … », « 1) … »), only when they run
     1, 2, … with at least two. The mirror has no other field for options (question.py new --detail)."""

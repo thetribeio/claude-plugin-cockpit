@@ -29,6 +29,8 @@ No closing block (PM, 2026-11-26): a last message that ends with neither a « À
 « Rien à faire de ton côté » / « Nothing to do on your side. » (a final line, the trailing full stop and the case
 tolerated; « Encore ouvert » or a numbered question count as a block) is sent back once, with `{"decision": "block"}`
 and a short message that says what to add: the board then does not have to guess what the session waits for.
+Only a turn that worked or waits for something is concerned (PM, 2026-12-17): a plain conversational answer (no tool
+call since the PM's last message, reponse_directe.outil_dans_le_tour, and no question mark in its last paragraph) passes.
 Passes without a block when: the message is under 200 characters (a status line while the session waits for its
 agents), the stop already follows a stop hook (`stop_hook_active`), the turn has no final text,
 the session is a scheduled task or was launched by another session and not detached from it (it ends its turns
@@ -96,8 +98,8 @@ def raison(fautes):
     return ("Mon Studio : le bloc « À trancher » ne suit pas le format des questions. " + ' · '.join(parties) + ". "
             "Reposte seulement le bloc « À trancher » corrigé, mêmes numéros, rien d'autre : « Qn · <titre court qui dit "
             "quoi décider, 60 caractères au plus> : <la question précise> », puis les options « 1) **<libellé de 4 mots au "
-            "plus>** : <option entière> », la recommandée en premier avec « (recommandé) », puis « Pourquoi : … Si tu ne "
-            "fais rien : … ».")
+            "plus>** : <option entière> », la recommandée en premier avec « (recommandé) ». Quand il y a un vrai choix entre "
+            "plusieurs options (pas un simple oui ou non), ajoute « Pourquoi : … Si tu ne fais rien : … ».")
 
 
 COURT = 200
@@ -110,9 +112,11 @@ SANS_FIN = ("Mon Studio : ta réponse ne finit ni par « À trancher » ni par �
             "mets-le sous « À trancher ».")
 
 
-def sans_fin(parc, texte):
+def sans_fin(parc, texte, a_travaille=True):
     """True when the message ends with neither a « À trancher »/« To decide » block (« Encore ouvert » and a numbered
-    question count) nor « Rien à faire de ton côté » / « Nothing to do on your side » in its last paragraph."""
+    question count) nor « Rien à faire de ton côté » / « Nothing to do on your side » in its last paragraph. A plain
+    conversational answer (`a_travaille` False: no tool call this turn) that asks nothing (no « ? » in its last
+    paragraph) needs no ending."""
     t = re.sub(r"(?s)```.*?```|~~~.*?~~~", '', texte or '')
     lignes = [l for l in t.split('\n') if l.strip()]
     if not lignes or len(t.strip()) < COURT:
@@ -122,6 +126,8 @@ def sans_fin(parc, texte):
     if any(parc.debut_section(l) in ('trancher', 'ouvert') for l in lignes):
         return False
     dernier = re.split(r'\n\s*\n', t.strip())[-1]
+    if not a_travaille and '?' not in dernier:
+        return False
     return not (FIN_FR.search(dernier) or FIN_EN.search(dernier) or parc.rien_a_faire(dernier))
 
 
@@ -205,7 +211,7 @@ def main():
     if not texte:
         return 0
     relance = bool(entree.get('stop_hook_active'))
-    if sans_fin(parc, texte):
+    if sans_fin(parc, texte, reponse_directe.outil_dans_le_tour(transcript)):
         if etat().get('controle_fin_de_tour') is not False and session_attendue(parc, entree):
             noter(entree, 0, ['sans_fin'], relance)
             if not relance:

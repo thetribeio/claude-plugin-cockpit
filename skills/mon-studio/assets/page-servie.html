@@ -137,6 +137,8 @@ button.replier .fleche { display:inline-block; transition:transform .15s } butto
 .studio-et-vue > button { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .studio-et-vue > button.aller { border:0; border-radius:0 }
 .vue-projet { font:500 14px var(--f-body); color:var(--muted); background:var(--panel); border:0; border-left:1px solid var(--line); border-radius:0; padding:4px 10px; white-space:nowrap; cursor:pointer }
+.epingler-projet { margin:0 0 12px }
+.epingler-projet .aller { font-weight:600 }
 .vue-projet:hover, .vue-projet:focus-visible { color:var(--ink); background:var(--soft); outline:none }
 .studio-et-vue > button:focus-visible { box-shadow:inset 0 0 0 2px var(--accent) }
 /* Deux onglets : le tableau (toujours à l'ouverture) et « Today », discret, à droite, avec le nombre d'éléments à traiter. */
@@ -359,6 +361,7 @@ tr.retiree .titre { text-decoration:line-through }
       <button type="button" role="tab" id="projet-onglet-conflits" data-vue-conflits="conflits" aria-selected="false" aria-controls="projet-conflits" tabindex="-1" class="discret">Conflits</button>
     </div>
     <div id="projet-principal" role="tabpanel" aria-labelledby="projet-onglet-projet">
+    <div class="epingler-projet" id="projet-epingler" hidden></div>
     <p class="note" id="projet-ligne-conflits" hidden></p>
     <div class="boite" id="projet-questions"></div>
     <h3><button type="button" class="replier" id="projet-sujets-bascule" data-pli="sujets" aria-expanded="false" aria-controls="projet-sujets"><span class="fleche">▸</span>Fils rouges <span class="muted" id="projet-sujets-n"></span></button></h3><div class="sujets" id="projet-sujets" style="display:none"></div>
@@ -1262,6 +1265,18 @@ tr.retiree .titre { text-decoration:line-through }
     etat.etapesCopiees[cle] = Date.now();
     if (etat.donnees) rendre();
   }
+  // « Épingler cette page projet »: no session to open, only the request copied (the page itself publishes nothing).
+  async function epinglerProjet(bouton) {
+    var texte = bouton.getAttribute("data-copier");
+    copier(texte);
+    if (etat.mcp) { try { await etat.mcp.callTool(SERVEUR, "ouvrir", { copier: texte }, { cache: false }); } catch (x) {} }
+    var z = $("notice-copie");
+    if (!z) return;
+    z.innerHTML = "<p>Demande copiée : colle-la (⌘V) dans une session et envoie-la.</p><p>" + esc(bouton.getAttribute("data-apres") || "") + "</p>";
+    z.hidden = false;
+    clearTimeout(etat.noticeCopie);
+    etat.noticeCopie = setTimeout(function () { z.hidden = true; }, 12000);
+  }
   function voirEtape(etape) {
     etat.onglet = "tableau";
     if (etat.donnees) { rendre(); rendreMatin(etat.donnees.matin); }
@@ -1271,15 +1286,29 @@ tr.retiree .titre { text-decoration:line-through }
 
   // La vue d'un seul projet : ses lignes, ses sujets, ses attentes de tiers et son journal, rien d'un autre projet
   // (outil « projet » du connecteur, calculé sur le Mac). Le reste de la page se cache tant qu'elle est ouverte.
+  // « Épingler cette page projet » : only in the view opened from Mon Studio (not in a pinned project page, not on
+  // « Tous les projets ») and only while the project has no page (`page_epinglee`, read by the connector in cockpit.json).
+  // The page publishes nothing: the button copies the request, the PM pastes it in a session.
+  function rendreEpingler(v) {
+    var z = $("projet-epingler");
+    if (!z) return;
+    var nom = v && v.nom ? String(v.nom) : "";
+    if (FIXE || !etat.projet || !v || v.introuvable || v.page_epinglee !== false || !nom) { z.hidden = true; z.innerHTML = ""; return; }
+    var texte = "épingle-moi le projet " + nom;
+    z.innerHTML = '<button type="button" class="aller" data-copier="' + esc(texte) + '" data-epingler="1" data-apres="Colle-le dans une session (n\'importe laquelle) : la page de ce projet sera épinglée dans l\'app." title="Copie la demande : colle-la dans une session pour épingler la page de ce projet">Épingler cette page projet</button>' +
+      ' <span class="muted">La page de ce projet aura sa propre entrée dans l\'app.</span>';
+    z.hidden = false;
+  }
   function rendreProjet(rang, entete) {
     var v = etat.projet ? etat.vue : null, ouvert = !!etat.projet;
     HORS_PROJET.forEach(function (id) {
       $(id).style.display = ouvert ? "none" : "";
     });
     $("bloc-projet").hidden = !ouvert;
-    if (!ouvert) return;
+    if (!ouvert) { rendreEpingler(null); return; }
     if (!v) { $("projet-nom").textContent = "Projet…"; $("projet-questions").innerHTML = '<p class="empty">Lecture du projet…</p>'; return; }
     rendreConflits(v.conflits);
+    rendreEpingler(v);
     if (v.introuvable) { $("projet-nom").textContent = (FIXE ? document.title : String(etat.projet).replace(/\/+$/, "").split("/").pop()) || "Projet"; $("projet-questions").innerHTML = '<p class="empty">Rien de ce projet dans tes sessions pour l’instant. Les lignes arrivent quand tu travailles dans le dossier du Studio, ou quand l’ingestion automatique y range une demande pour toi.</p>'; $("projet-sujets").innerHTML = ""; $("projet-journal").innerHTML = ""; $("projet-bloc-tiers").hidden = true; return; }
     $("projet-nom").textContent = v.nom;
     if (FIXE) nommerPage(v.nom);
@@ -2901,6 +2930,12 @@ tr.retiree .titre { text-decoration:line-through }
       ev.preventDefault(); ev.stopPropagation();
       etat.anciennesOuvertes = !etat.anciennesOuvertes;
       if (etat.donnees) rendre();
+      return;
+    }
+    var ep = ev.target.closest && ev.target.closest("[data-epingler]");
+    if (ep) {
+      ev.preventDefault(); ev.stopPropagation();
+      epinglerProjet(ep);
       return;
     }
     var el = ev.target.closest && ev.target.closest("[data-sid]");

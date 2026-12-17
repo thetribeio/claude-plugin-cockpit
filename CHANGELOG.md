@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.10 · 2026-12-17 · installation plus claire, réponses moins bavardes, une seule page épinglée
+
+Retour d'un PM qui l'avait essayé puis retiré : page vide après l'installation, sessions bavardes, une page par projet.
+
+- Après l'installation, la page « Mon Studio » ne montre plus d'erreur tant que l'app n'a pas redémarré : elle dit « Dernière étape : quitte et rouvre l'app (Cmd+Q) ». La fin de l'installation, le README et l'annonce mettent ce redémarrage en avant, comme dernière consigne avant d'ouvrir la page.
+- La page publiée change : à la prochaine vérification, `/cockpit:mon-studio` la republie à la même adresse (`republish_page`), ainsi que chaque page projet déjà épinglée (`republish_project_pages`), sans rien demander et sans seconde page.
+- « Encore ouvert » tient en une ligne par question, avec ses options en deux ou trois mots : « Q4 · Envoyer à Florian : 1 tel quel / 2 attendre ». Un lien vers le message de la question n'est pas possible dans l'app.
+- « Pourquoi » et « Si tu ne fais rien » ne s'écrivent plus que pour un vrai choix entre plusieurs options, plus pour un oui ou non.
+- Au premier message d'une session, plus de ligne « Réglage : …, adapté » : Claude ne parle du modèle et de l'effort que s'il faut en changer.
+- « Rien à faire de ton côté » ou « À trancher » ne sont plus exigés pour une réponse de simple conversation, seulement quand la session a travaillé ou attend quelque chose.
+- Les numéros Qn et le bloc « À trancher » ne changent pas : Mon Studio les lit toujours.
+- L'installation n'épingle plus que « Mon Studio » ; plus de page par projet d'office. Dans la vue d'un projet, le bouton « Épingler cette page projet » copie la demande à coller dans une session ; il disparaît dès que le projet a sa page.
+
 ## 0.1.9 · 2026-12-16 · les vieilles questions ressortent, les tâches finies partent seules
 
 - Une session dont la question attend ta réponse depuis 14 jours t'est proposée au rangement du jour, avec ce qu'elle te demandait. Jamais rangée sans ton accord.

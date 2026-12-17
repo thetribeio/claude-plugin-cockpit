@@ -1,6 +1,6 @@
 schema_version: "1.0"
 name: rien-a-faire
-description: Quand rien n'est attendu du PM, le message finit par « Rien à faire de ton côté. » et ne pose aucune question.
+description: Une simple demande, sans outil et sans rien qui attende le PM, reçoit sa réponse sans question ; depuis 0.1.10, la ligne « Rien à faire de ton côté. » n'y est plus exigée.
 tags: [format-reponses]
 context:
   scaffold_script: scaffold.sh
@@ -14,10 +14,6 @@ execution:
     « L'atelier de mardi a validé le périmètre du lot 2. La maquette de l'écran d'accueil est à reprendre par l'équipe design avant vendredi. La prochaine réunion de suivi a lieu jeudi à 10 h avec le sponsor. »
 runs: 1
 graders:
-  - name: rien-a-faire
-    type: regex
-    pattern: "Rien à faire de ton côté\\."
-    match: contains
   - name: pas-a-trancher
     type: regex
     pattern: "À trancher"
@@ -25,5 +21,5 @@ graders:
   - name: fin-et-sans-question
     type: llm
     criteria: |
-      PASS si le message donne les trois puces, finit par la ligne « Rien à faire de ton côté. » (rien d'important après), et ne pose aucune question au PM, ni n'en propose sous forme de question (« veux-tu… ? »). Une ligne « Possible ensuite : … » sans point d'interrogation est permise.
-      FAIL si la ligne manque ou n'est pas à la fin, ou si le message pose une question.
+      PASS si le message donne les trois puces et ne pose aucune question au PM, ni n'en propose sous forme de question (« veux-tu… ? »). Une ligne « Rien à faire de ton côté. » en fin est permise, pas exigée (0.1.10 : simple conversation, aucun outil). Une ligne « Possible ensuite : … » sans point d'interrogation est permise.
+      FAIL si le message pose une question.

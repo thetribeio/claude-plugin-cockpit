@@ -78,7 +78,8 @@ class Install(unittest.TestCase):
             self.assertIn('liste par projet', out)
             s = self.i.status()
         self.assertEqual([p['dossier'] for p in s['missingProjectPages']], [str(alpha)])
-        self.assertIn('publish_project_pages', s['todo'])
+        # 0.1.10: listed, never asked for; only « Mon Studio » is pinned at installation.
+        self.assertNotIn('publish_project_pages', s['todo'])
 
     def test_the_copy_fills_the_injection_point_and_the_title(self):
         target = self.root / 'scratch' / 'alpha.html'
@@ -143,7 +144,7 @@ class Install(unittest.TestCase):
         self.assertEqual(quiet(self.i.forget_project_page, ALPHA)[0], 0)   # again: still out, noted once
         self.assertEqual(self.state()['pages_projet_retirees'], [ALPHA])
 
-    # Pinned by default (PM, 2026-11-06): one page per Studio of projets.json, without asking.
+    # Pinned by default from 2026-11-06 to 0.1.10; since then only listed (missingProjectPages), never asked for.
     def studios(self, *pairs):
         self.i.PROJETS_JSON.parent.mkdir(parents=True, exist_ok=True)
         self.i.PROJETS_JSON.write_text(json.dumps({'studios': [{'nom': n, 'dossier': d, 'role': 'membre'} for n, d in pairs]}),
@@ -155,7 +156,7 @@ class Install(unittest.TestCase):
         self.studios(('Alpha', ALPHA), ('Bêta', beta), ('Alpha', ALPHA + '/'), ('Rien', 'relatif'))
         s = self.i.status()
         self.assertEqual(s['missingProjectPages'], [{'dossier': ALPHA, 'nom': 'Alpha'}, {'dossier': beta, 'nom': 'Bêta'}])
-        self.assertIn('publish_project_pages', s['todo'])
+        self.assertNotIn('publish_project_pages', s['todo'])   # 0.1.10: never pinned by default
         quiet(self.i.record_project_page, ALPHA, ALPHA_PAGE)
         # The page noted with the other Unicode form of the folder counts for it.
         quiet(self.i.record_project_page, unicodedata.normalize('NFC', beta), 'https://claude.ai/artifact/BetaPage')
@@ -245,3 +246,12 @@ class Page(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OnlyMonStudioAtInstall(unittest.TestCase):
+    """0.1.10: the plan of a first installation pins « Mon Studio » alone and names no project page."""
+    def test_the_plan_names_no_project_page(self):
+        src = (SCRIPTS / 'install.py').read_text(encoding='utf-8')
+        self.assertNotIn("todo.append('publish_project_pages')", src)
+        self.assertNotIn('publierait une page épinglée par projet', src)
+        self.assertIn('épinglerait une seule page, « Mon Studio »', src)

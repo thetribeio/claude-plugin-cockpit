@@ -69,7 +69,8 @@ Answering an authorization from the page is off by default, and nothing here tur
     switch controle-format on|off          controle_format: a malformed « À trancher » block is sent back once
                                            (hooks/format_questions.py; on by default, desktop app sessions only)
     switch controle-fin-de-tour on|off     controle_fin_de_tour: a last message that ends with neither « À trancher »
-                                           nor « Rien à faire de ton côté » is sent back once (same hook; on by default)
+                                           nor « Rien à faire de ton côté » is sent back once, when the turn used a tool
+                                           or asks something (same hook; on by default)
     switch reglage-ouverture on|off        reglage_ouverture: on a session's first message, Claude says which model
                                            and effort fit, per the scale (hooks/reglage_ouverture.py; on by default)
     switch controle-bareme on|off          controle_bareme: an Opus or Fable sub-agent without « [modèle justifié] », a
@@ -126,9 +127,10 @@ tabs, titled with the project's name. cockpit.json keeps `pages_projet` {folder:
 template's hash and the tools it was published with (`pages_projet_etat`); `status` gives `projectPages` and the todo
 `republish_project_pages` when the template changed since a page was published, as `republish_page` does.
 
-Project pages are pinned by default (PM, 2026-11-06): one per Studio of ~/Mon Studio/projets.json (`studios`), without
-asking; the PM unpins what he no longer follows. `status` lists the Studios without a page in `missingProjectPages`
-[{dossier, nom}] and asks for `publish_project_pages`. `page-projet --retirer` keeps the folder in
+Project pages are no longer pinned by default (0.1.10, 2026-12-17; they were from 2026-11-06): only « Mon Studio » is
+published at installation, and a project page only on the PM's request (the project view's « Épingler cette page
+projet » copies « épingle-moi le projet X »). `status` still lists the Studios without a page in `missingProjectPages`
+[{dossier, nom}], and never asks for `publish_project_pages`. `page-projet --retirer` keeps the folder in
 `pages_projet_retirees`, so it never comes back; `page-projet <folder> <address>` takes it out of that list.
 
 The morning tasks' commands (2026-11-10): `apply --autorisations`, run only after the PM's go, adds to ~/.claude/settings.json `permissions.allow` the six rules of
@@ -963,8 +965,9 @@ def status():
             todo.append('republish_page')
         if any(not p['current'] for p in s['projectPages']):
             todo.append('republish_project_pages')
-        if s['missingProjectPages']:
-            todo.append('publish_project_pages')
+        # 0.1.10 (a PM with many small projects, 2026-12-17): only « Mon Studio » is pinned at installation. A project
+        # page is published on the PM's own request (the project view's « Épingler cette page projet », or his words):
+        # `missingProjectPages` is still given, never asked for.
         if (s['page'] or s['projectPages']) and state.get('pageUnpinned'):
             todo.append('pin_page')
         # The morning point is a step of « Mise en route » (2026-11-15): nothing asked before one of its tasks exists.
@@ -1007,20 +1010,6 @@ def pm_name():
         return '', 'aucun'
 
 
-def studios_found():
-    """The names of the Studios a first installation would give a pinned page to, before projets.json exists: the
-    working folders of the app's session records that are Studios, as projets.py lists them. Read only, [] on any
-    failure. The PM's go must have seen each page named (SKILL.md, « Règles »)."""
-    import importlib.util
-    try:
-        spec = importlib.util.spec_from_file_location('projets_plan', PROJETS_SOURCE)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return [os.path.basename(d.rstrip(os.sep)) for d in mod.studios(mod.parc.fiches({'fiches': {}}))]
-    except Exception:
-        return []
-
-
 def plan():
     s = status()
     if 'unsupported' in s['todo']:
@@ -1059,10 +1048,8 @@ def plan():
         lines.append('garderait  le refus aux sessions de répondre, d\'autoriser, de fermer et de trancher à ta place, déjà dans tes réglages Claude')
     else:
         lines.append(f'laisserait {CLAUDE_SETTINGS}, illisible : le refus aux sessions de répondre à ta place resterait à poser à la main')
-    pages = [m['nom'] for m in s['missingProjectPages']] if PROJETS_JSON.exists() else studios_found()
-    if pages:
-        lines.append(f'publierait une page épinglée par projet, {len(pages)} en tout, après la page « Mon Studio » : '
-                     + ', '.join(pages) + ' (dis celles que tu ne veux pas avant ton go)')
+    lines.append('épinglerait une seule page, « Mon Studio » ; aucune page par projet : chaque projet garde sa « Vue '
+                 'projet » dans la page, avec un bouton « Épingler cette page projet » pour celui que tu veux à part')
     lines.append('ne poserait pas : le point du matin (deux tâches planifiées et leurs autorisations), le premier relevé '
                  'des conflits de chaque Studio, la connexion du Claude du Terminal. Ce sont les étapes du bloc « Mise en '
                  'route », en tête du tableau dès le premier jour, chacune avec son coût et son bouton, à faire quand tu '
@@ -1077,7 +1064,7 @@ def plan():
     if skipped:
         lines.append('laisserait les règles que ton CLAUDE.md importe déjà : ' + ', '.join(skipped))
     lines.append('ajouterait dans chaque session : la consigne de numéroter les questions au PM (dans un projet suivi), '
-                 'le rappel de finir par « À trancher » ou « Rien à faire de ton côté », et l\'alerte de session lourde '
+                 'le rappel de finir par « À trancher » ou « Rien à faire de ton côté » quand la session a travaillé ou attend quelque chose, et l\'alerte de session lourde '
                  '(au-delà de 300 000 tokens)')
     # Announced before the go (final review, Q3, 2026-11-18): the rangement (archived only on the PM's « Ranger » since 0.3.10) and the model check.
     state = read_json(STATE, {}) or {}
@@ -1099,10 +1086,11 @@ def plan():
                      'seulement ; « coupe le contrôle du format » l\'arrête)')
     if state.get('controle_fin_de_tour') is not False:
         lines.append('renverrait une fois la session finir par « À trancher » ou « Rien à faire de ton côté » quand '
-                     'son dernier message ne finit par aucun des deux (« coupe le contrôle de fin de tour » l\'arrête)')
+                     'son dernier message ne finit par aucun des deux, seulement après un tour qui a travaillé ou qui '
+                     'attend quelque chose, jamais pour une simple conversation (« coupe le contrôle de fin de tour » l\'arrête)')
     if state.get('reglage_ouverture') is not False:
-        lines.append('dirait à chaque session, à son premier message, quel modèle et quel effort conviennent selon '
-                     'le barème, en une ligne, à toi de le changer dans le menu du modèle '
+        lines.append('vérifierait à chaque session, à son premier message, le modèle et l\'effort selon le barème : '
+                     'rien quand ils conviennent, une ligne seulement s\'il faut en changer, à toi de le faire dans le menu du modèle '
                      '(« coupe le réglage d\'ouverture » l\'arrête)')
     if state.get('controle_bareme') is not False:
         lines.append('refuserait un sous-agent en Opus ou Fable sans raison donnée, et une session lancée en Fable sans '

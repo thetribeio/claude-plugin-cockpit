@@ -58,7 +58,9 @@ class ProjetCounted(Base):
 
     def test_a_kept_view_is_served_at_once_then_computed_again(self):
         m = self.m
-        self.assertEqual(m.projet({'dossier': '/a'}), {'dossier': '/a', 'n': 1, 'version': m.VERSION, 'frais': True})
+        # 0.1.10: `page_epinglee` (does the project have its pinned page?) is read at each call, outside the kept view.
+        self.assertEqual(m.projet({'dossier': '/a'}), {'dossier': '/a', 'n': 1, 'version': m.VERSION, 'frais': True,
+                                                      'page_epinglee': False})
         self.assertTrue(m.projet({'dossier': '/a'})['frais'])   # just computed: fresh, nothing started
         self.age('/a')
         r = m.projet({'dossier': '/a'})
@@ -184,6 +186,7 @@ class Real(Session):
         for r in (first, fresh):
             r = dict(r)
             del r['frais']
+            self.assertIs(r.pop('page_epinglee'), False)   # 0.1.10: read at each call, not part of the computation
             self.assertEqual(json.dumps(r, sort_keys=True, ensure_ascii=False), json.dumps(before, sort_keys=True, ensure_ascii=False))
         self.assertIn('Format du CR', json.dumps(before, ensure_ascii=False))
 

@@ -107,6 +107,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 
 ICI = pathlib.Path(__file__).resolve().parent
 VERSION = '0.9'
@@ -158,7 +159,9 @@ RECOMMANDE_MOTIF = 'recommandé : ' + LIBELLE_MOTIF
 # « /cockpit:conflits »: the open cases of the register, settled in the conflicts session (2026-11-27). The PM types
 # nothing after the command: the paid full survey has its own name (2026-11-27).
 COPIE_MOTIF = (r'^(?:Q\d{1,4}(?: (?:go|oui|pas encore|ok|[1-9]\d?|' + RECOMMANDE_MOTIF + '))?|' + LIBELLE_MOTIF
-               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?| tickets)?|/cockpit:mon-studio (?:point du matin|terminal))$')
+               + r'|/cockpit:conflits(?:-rattrapage(?: préparer)?| tickets)?|/cockpit:mon-studio (?:point du matin|terminal)'
+               + r'|' + r'épingle-moi le projet [^\n<>"]{1,120})$')
+# The project view's « Épingler cette page projet » (0.1.10): its request, copied without a session to open.
 
 OUTILS = [
     {'name': 'lignes',
@@ -898,7 +901,21 @@ def projet(arguments):
         # The « Conflits » tab was shown up to case `vus`: no longer new (2026-11-27). The connector writes only Mon
         # Studio, never the Drive.
         charger_projets().noter_vus_onglet(dossier, vus)
-    return GARDE_PROJET.servir(dossier)
+    out = GARDE_PROJET.servir(dossier)
+    # Read again each time, never kept with the view: the PM pins the page, the button must go at the next reading.
+    return dict(out, page_epinglee=page_projet_epinglee(dossier)) if isinstance(out, dict) else out
+
+
+def page_projet_epinglee(dossier):
+    """True when cockpit.json (`pages_projet`, {folder: address}) says this folder has its own pinned page. Read-only;
+    folders compared composed (NFC), as install.py does."""
+    etat = parc.lire_json(parc.INTERNE / 'cockpit.json', {}) or {}
+    pages = etat.get('pages_projet') if isinstance(etat, dict) else None
+    if not isinstance(pages, dict):
+        return False
+    cible = unicodedata.normalize('NFC', os.path.normpath(str(dossier or '')))
+    return any(isinstance(k, str) and isinstance(v, str) and v
+               and unicodedata.normalize('NFC', os.path.normpath(k)) == cible for k, v in pages.items())
 
 
 def _projet(dossier):
@@ -1059,7 +1076,7 @@ def ouvrir(arguments):
     copie = arguments.get('copier') or ''
     # A setup step's button (« Mise en route »): only its command to the clipboard, to paste in a new session; the
     # page cannot open one.
-    if not sid and re.fullmatch(r'/cockpit:mon-studio (?:point du matin|terminal)', copie):
+    if not sid and re.fullmatch(r'/cockpit:mon-studio (?:point du matin|terminal)|épingle-moi le projet [^\n<>"]{1,120}', copie):
         subprocess.run(['pbcopy'], input=copie.encode(), capture_output=True)
         return {'copie': copie}
     if not re.fullmatch(r'local_[0-9a-f-]{36}', sid):

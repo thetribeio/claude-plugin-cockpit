@@ -36,6 +36,8 @@ class SansFin(unittest.TestCase):
 
     def test_missing_end_is_caught(self):
         self.assertTrue(self.sf(LONG))
+        self.assertFalse(fq.sans_fin(parc, LONG, a_travaille=False))
+        self.assertTrue(fq.sans_fin(parc, LONG + "\n\nOn continue ?", a_travaille=False))
         self.assertTrue(self.sf(LONG + "\n\nTu peux le relire quand tu veux."))
 
     def test_blocks_and_rien_pass_in_both_languages(self):
@@ -62,13 +64,14 @@ class SansFin(unittest.TestCase):
 
 
 class Hook(unittest.TestCase):
-    def run_hook(self, texte, host=base.HOST, state=None, cartes=None, premier=None, dossier='studio', **entree):
+    def run_hook(self, texte, host=base.HOST, state=None, cartes=None, premier=None, dossier='studio', outil=True,
+                 **entree):
         with tempfile.TemporaryDirectory() as home:
             ms = pathlib.Path(home) / 'Mon Studio' / '.parc'
             ms.mkdir(parents=True)
             if state is not None:
                 (ms / 'cockpit.json').write_text(json.dumps(state))
-            t = base.transcript(home, texte)
+            t = base.transcript(home, texte, outil=outil)
             if premier:
                 lignes = pathlib.Path(t).read_text().splitlines()
                 o = json.loads(lignes[0])
@@ -137,6 +140,34 @@ class Hook(unittest.TestCase):
         out, journal = self.run_hook(LONG, dossier='studio')
         self.assertEqual(json.loads(out)['decision'], 'block')
         self.assertEqual(journal[0]['ecarts'], ['sans_fin'])
+
+    def test_plain_conversation_needs_no_ending(self):
+        # no tool call this turn and no question: no block, no journal line
+        self.assertEqual(self.run_hook(LONG, outil=False), ('', []))
+        self.assertEqual(self.run_hook(LONG, outil=False, state={'controle_fin_de_tour': True}), ('', []))
+        # a question in the last paragraph: the session waits for something, the ending is required
+        out, journal = self.run_hook(LONG + "\n\nTu veux que je continue ?", outil=False)
+        self.assertEqual(json.loads(out)['decision'], 'block')
+        self.assertEqual(journal[0]['ecarts'], ['sans_fin'])
+        # a turn that called a tool without a question: required
+        self.assertEqual(json.loads(self.run_hook(LONG, outil=True)[0])['decision'], 'block')
+
+    def test_tool_use_detection(self):
+        rd = fq.reponse_directe
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(rd.outil_dans_le_tour(base.transcript(d, LONG, outil=True)))
+            self.assertFalse(rd.outil_dans_le_tour(base.transcript(d, LONG, outil=False)))
+            self.assertFalse(rd.outil_dans_le_tour(str(pathlib.Path(d) / 'absent.jsonl')))
+            # a tool call of an earlier turn does not count; a sub-agent's does not either
+            p = pathlib.Path(base.transcript(d, LONG, outil=True))
+            lignes = [json.loads(x) for x in p.read_text().splitlines()]
+            pm = {'type': 'user', 'timestamp': '2099-01-01T00:00:00+00:00', 'message': {'role': 'user', 'content': 'Merci.'}}
+            fin = lignes[-1]
+            p.write_text('\n'.join(json.dumps(x) for x in lignes[:-1] + [pm, fin]) + '\n')
+            self.assertFalse(rd.outil_dans_le_tour(str(p)))
+            lateral = dict(lignes[1], isSidechain=True)
+            p.write_text('\n'.join(json.dumps(x) for x in [lignes[0], lateral, lignes[-1]]) + '\n')
+            self.assertFalse(rd.outil_dans_le_tour(str(p)))
 
     def test_empty_turn_passes(self):
         self.assertEqual(self.run_hook('')[0], '')

@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$HOME/Mon Studio/.parc/cockpit.json\" ] && ! grep -q '\"disabled\": true' \"$HOME/Mon Studio/.parc/cockpit.json\" && python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/perimetre.py\" --garde 2>/dev/null && echo \"Mon Studio : finis par « À trancher » (« Qn · … » ; un prompt à coller dans une autre session en est une) ou par « Rien à faire de ton côté. » ; en anglais « To decide », « Nothing to do on your side. ».\" || true",
+            "command": "[ -f \"$HOME/Mon Studio/.parc/cockpit.json\" ] && ! grep -q '\"disabled\": true' \"$HOME/Mon Studio/.parc/cockpit.json\" && python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/perimetre.py\" --garde 2>/dev/null && echo \"Mon Studio : si tu as agi ou attends, finis par « À trancher » (« Qn · … » ; un prompt à coller dans une autre session en est une) ou « Rien à faire de ton côté. » (anglais : « To decide », « Nothing to do on your side. »)\" || true",
             "timeout": 5
           },
           {

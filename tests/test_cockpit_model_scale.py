@@ -68,10 +68,10 @@ class OpeningSetting(Base):
 
     def test_first_message_prints_then_silent(self):
         out = self.prompt()
-        for word in ("Réglage d'ouverture", 'Réglage conseillé', 'adapté', 'menu du modèle',
+        for word in ("Réglage d'ouverture", 'Réglage conseillé', 'menu du modèle', "n'en dis rien",
                      "n'appelle pas set_session_model ni set_session_effort sur toi-même"):
             self.assertIn(word, out)
-        for word in ('attends le oui', 'Change toi-même'):
+        for word in ('adapté', 'attends le oui', 'Change toi-même'):
             self.assertNotIn(word, out)
         self.assertNotIn('Eric', out)
         self.answered()

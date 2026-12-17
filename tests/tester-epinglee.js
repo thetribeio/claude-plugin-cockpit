@@ -142,6 +142,7 @@ const tick = async () => { for (let i = 0; i < 20; i++) await new Promise((r) =>
     projetConflits: g('projet-conflits').hidden === false ? g('projet-conflits').innerHTML : '', projetConflitsBrut: g('projet-conflits').innerHTML || '',
     projetLigneConflits: g('projet-ligne-conflits').hidden === false ? g('projet-ligne-conflits').innerHTML : '',
     ongletConflits: g('projet-onglet-conflits').innerHTML || '', projetPrincipalHidden: !!g('projet-principal').hidden,
+    projetEpingler: g('projet-epingler').hidden === false ? g('projet-epingler').innerHTML : '',
     boiteCachee: (g('boite').style || {}).display === 'none',
     projets: g('projets').innerHTML || '', projetsAvant, projetsHidden: !!g('bloc-projets').hidden,
     matin: g('matin').innerHTML || '', matinAvant, matinHidden: !!g('bloc-matin').hidden,

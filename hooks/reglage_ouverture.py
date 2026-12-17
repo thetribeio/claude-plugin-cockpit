@@ -2,8 +2,9 @@
 
 Rule 6 of regles/modele-effort.md was only a text; this hook gives it at the right moment. On the first message of a
 session (the transcript holds no assistant line yet), it prints one instruction: say the setting the request needs
-(Haiku low, Sonnet medium, Opus medium, Opus high only for a really hard problem), as « Réglage : ..., adapté. » when
-the current one fits, or as « Réglage conseillé : ... » telling the PM to change it in the model menu. A session cannot
+(Haiku low, Sonnet medium, Opus medium, Opus high only for a really hard problem), but only when the current one
+does not fit: « Réglage conseillé : ... » telling the PM to change it in the model menu. When it fits, the session says
+nothing about it (PM, 2026-12-17). A session cannot
 change its own model or effort (the app refuses set_session_model / set_session_effort on the session itself,
 2026-11-27), so the instruction forbids it. From the second message on, nothing.
 
@@ -25,9 +26,10 @@ CONSIGNE = (
     "petit code ; Opus medium pour un livrable client, un cadrage, un arbitrage, un chiffrage ou un kit ; "
     "Opus high seulement pour un problème réellement difficile. Tu ne peux pas changer ton propre modèle ni ton "
     "effort (l'app le refuse) : n'appelle pas set_session_model ni set_session_effort sur toi-même. Si ton réglage "
-    "actuel convient, ouvre ta réponse par « Réglage : <modèle>, effort <niveau>, adapté. » Sinon, ouvre par "
-    "« Réglage conseillé : <modèle>, effort <niveau> — <raison en quelques mots>. Change-le dans le menu du modèle, "
-    "sous la zone de saisie (actuel : <le tien>). » ; si le travail tient au niveau du dessous, fais-le quand même. "
+    "convient, n'en dis rien et traite la demande. Seulement s'il faut changer de modèle ou d'effort, ouvre ta "
+    "réponse par « Réglage conseillé : <modèle>, effort <niveau> — <raison en quelques mots>. Change-le dans le menu "
+    "du modèle, sous la zone de saisie (actuel : <le tien>). » ; si le travail tient au niveau du dessous, fais-le "
+    "quand même. "
     "Puis traite sa demande normalement."
 )
 

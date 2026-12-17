@@ -16,6 +16,8 @@ body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 var(--f-b
 @media (max-width:560px) { .coquille { padding:16px } }
 .coquille p { margin:0; padding:14px 16px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--muted) }
 .coquille p.panne { border-color:var(--risk); color:var(--ink) }
+.coquille p.etape { border-color:var(--ink); color:var(--ink); font-weight:600 }
+.coquille p.etape .detail { font-weight:400 }
 .coquille .detail { display:block; margin-top:6px; font-size:14px; color:var(--muted) }
 </style>
 
@@ -31,8 +33,8 @@ var PROJET_FIXE = "";
 // textContent, méthode vérifiée dans une page publiée (Q13, 2026-11-16).
 (function () {
   var racine = document.getElementById("mon-studio");
-  function panne(texte, detail) {
-    racine.innerHTML = '<div class="coquille"><p class="panne"></p></div>';
+  function panne(texte, detail, classe) {
+    racine.innerHTML = '<div class="coquille"><p class="' + (classe || "panne") + '"></p></div>';
     var p = racine.querySelector("p");
     p.textContent = texte;
     if (detail) { var d = document.createElement("span"); d.className = "detail"; d.textContent = detail; p.appendChild(d); }
@@ -47,8 +49,11 @@ var PROJET_FIXE = "";
       g = r && r.payload;
     } catch (err) { raison = (err && (err.code || err.message)) || "erreur"; }
     if (!g || typeof g.js !== "string" || !g.js) {
-      panne("Mon Studio ne répond pas sur ce Mac : la page attend son code du connecteur « mon-studio ». Vérifie que le connecteur est activé dans l'app, puis quitte et rouvre l'app. Si rien ne change, demande « répare Mon Studio » dans une session.",
-        raison ? "Détail : " + raison : "");
+      // Le cas le plus fréquent : l'installation vient de finir et l'app n'a pas encore redémarré, elle ne lance le
+      // connecteur qu'à son démarrage (retour d'un PM, 2026-12-17). Une étape à faire, pas une erreur.
+      panne("Dernière étape : quitte et rouvre l'app (Cmd+Q).",
+        "L'app ne lance Mon Studio qu'à son démarrage. Déjà fait et la page reste ainsi ? Demande « répare Mon Studio » dans une session." +
+        (raison ? " Détail : " + raison : ""), "etape");
       return;
     }
     if (g.css) { var st = document.createElement("style"); st.textContent = g.css; document.head.appendChild(st); }
