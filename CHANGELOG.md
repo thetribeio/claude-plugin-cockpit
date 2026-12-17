@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7 · 2026-12-17 · « À trancher : rien » n'est plus une question
+
+Le rangement du jour annonçait « 19 attendent une réponse de toi depuis plus de 14 jours » alors que des sessions disaient qu'il ne restait rien à faire. Effet pour le PM :
+
+- Un message qui finit par « Rien à trancher de plus à ce stade. » (ou « Aucune. » sous « À trancher ») ne fait plus une ligne de demande dans Mon Studio, et la session n'est plus gardée pour une question : l'intitulé « À trancher » seul ne compte plus.
+- Une section « À trancher » sans question numérotée mais avec un geste (« à relire en lot ») est gardée comme un geste, pas comme une question : `rangement.py lister` écrit « geste demandé au PM, sans question ».
+- Seule une vraie question (numérotée, encadré, « ? » final, « Encore ouvert ») s'écrit « attend une réponse » ; `lister --json` porte `attente` (`question`, `geste` ou `null`) pour le dire à coup sûr.
+
 ## 0.1.6 · 2026-12-04 · un conflit « pour le client » reste d'abord au PM
 
 - Un conflit dont la recommandation est « à confirmer avec le client » ne part plus tout seul dans la liste d'attente du client : il reste dans ta liste, compté à part (« dont 9 que je propose d'envoyer au client si tu es d'accord »). Seul toi l'envoies, par « À confirmer avec le client » ; ni le rattachement par epic ni la passe du matin ne le font à ta place.

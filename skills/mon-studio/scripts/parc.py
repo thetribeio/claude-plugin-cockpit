@@ -962,6 +962,9 @@ FEU = re.compile(r"""(?ix)
 NEGATION = re.compile(r"(?i)\brien\s+(?:(?:de\s+nouveau\s+)?à\s+faire|de\s+ton|d['’]autre|n['’]attend|ne\s+t['’]attend)|\bplus\s+rien\s+à\b"
                       r"|\baucun(?:e)?\s+(?:action|geste|retour|décision)\b|^possible\s+ensuite\b"
                       r"|\bpas\s+(?:à|pour)\s+(?:trancher|décider|valider|arbitrer)\b"
+                      # « Rien à trancher de plus à ce stade. » under « À trancher »: the session says it asks nothing.
+                      r"|\brien\s+(?:de\s+plus\s+)?à\s+(?:trancher|décider|valider|arbitrer)\b"
+                      r"|\bnothing\s+(?:else\s+)?to\s+(?:decide|validate)\b"
                       r"|\bpas\s+besoin\b|\bn['’]a\s+(?:pas|plus)\s+besoin\b|\bsans\s+(?:rien|action)\b|\bpas\s+de\s+feu\s+vert\b"
                       r"|\bsi\s+(?:ce\s+n['’]est\s+pas\s+le\s+cas|ça\s+ne\s+(?:marche|fonctionne|va)\s+pas|quelque\s+chose\s+(?:cloche|coince|ne\s+va\s+pas)"
                       r"|tu\s+(?:vois|as|rencontres)\s+(?:un|une)\s+(?:souci|problème|erreur|bug))")
