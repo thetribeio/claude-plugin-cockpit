@@ -251,6 +251,8 @@ def nature_attente(f, parc=None):
         if QUESTION_MOTS.search(texte) and items and not gestes_sous_a_trancher(items) \
                 and not re.search(r"(?im)^\W*(?:encore ouvert|still open)\b", texte):
             rien = True
+    if rien and parc is not None and texte and parc.demande_sous_rien(texte):
+        return 'question'   # « Tu valides ? » said in prose above a closing « Rien à faire » : the ask wins
     if not rien and (f.get('besoin') or f.get('prio') in (1, 2, 3, 4)):
         return 'question' if f.get('prio') in (1, 2) or f.get('besoin') else 'geste'
     if QUESTION_MOTS.search(texte):

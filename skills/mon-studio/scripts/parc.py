@@ -1141,6 +1141,36 @@ def rien_a_faire(texte):
     return False
 
 
+# Une demande dite en prose (« Tu valides le texte ? », « J'attends ton go ») dans un message qui finit par « Rien à
+# faire de ton côté » : la phrase de fin dit le contraire du corps. Le PM cesse de lire dès qu'il voit la phrase de fin
+# (PM, 2026-12-17) : le message est renvoyé, et la session n'est ni rangée ni dite « rien à faire ».
+DEMANDE_EN_PROSE = re.compile(r"(?i)\bj['’]attends\s+(?:ton|ta|tes|votre)\b|\ben\s+attente\s+de\s+(?:ta|ton|tes)\b"
+                              r"|\b(?:dis|dites)-moi\b|\btu\s+valides\b|\bton\s+(?:go|feu\s+vert)\b")
+
+
+def demande_sous_rien(texte):
+    """La première phrase du corps d'un message qui demande quelque chose au PM (un « ? » final, « j'attends ton go »,
+    « dis-moi »), hors du code, des citations, des tableaux et du dernier paragraphe (la phrase de fin) ; None s'il n'y
+    en a pas, ou si le message a des questions numérotées ou une partie « À trancher » (elles disent déjà ce qui attend)."""
+    t = re.sub(r"(?s)```.*?```|~~~.*?~~~", '', texte or '').strip()
+    paragraphes = [p for p in re.split(r'\n\s*\n', t) if p.strip()]
+    if len(paragraphes) < 2:
+        return None
+    corps = paragraphes[:-1]
+    if any(re.match(r"^[\s#*_>|-]*Q\d{1,4}\s*[·•.:–-]", l) or debut_section(l) in ('trancher', 'ouvert')
+           for p in corps for l in p.split('\n')):
+        return None
+    for p in corps:
+        for ligne in p.split('\n'):
+            if not ligne.strip() or ligne.lstrip().startswith(('>', '|')):
+                continue
+            for ph in couper_phrases(ligne.strip()):
+                sans_citation = CITATION.sub('', ph)
+                if termine_par_question(ph) or DEMANDE_EN_PROSE.search(sans_citation):
+                    return ph
+    return None
+
+
 # --- le glossaire du PM -------------------------------------------------------------------------------------------
 # Les marques d'un PM (« À trancher », « Rien à faire de ton côté »…) sont celles de ses propres règles d'écriture.
 # Un autre PM a les siennes : il les note dans un fichier à lui, hors du plugin, qui survit aux mises à jour

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 · 2026-12-18 · « Rien à faire de ton côté » est toujours vrai
+
+Version publiée avec le lancement du plugin `conflits` : le cockpit ne porte plus aucun conflit (depuis 0.2.0), installer les deux ne fait pas de doublon. Reprend le correctif publié le 17/12 sur le dépôt (thetribeio/claude-plugin-cockpit#3).
+
+Le PM cesse de lire une session dès qu'elle dit « Rien à faire de ton côté » : la phrase ne peut plus contredire le message. Effet pour le PM :
+
+- Un message qui finit par cette phrase mais demande quelque chose plus haut (« Tu valides le texte ? », « J'attends ton go ») est renvoyé une fois à la session, qui met la demande sous « À trancher » ou la retire (contrôle de fin de tour, mêmes réglages que « Rien à faire » / « À trancher » : `controle_fin_de_tour`). Le code, les citations et les tableaux ne comptent pas.
+- Le rangement garde une telle session (« question ouverte ») au lieu de l'archiver comme finie.
+
 ## 0.2.1 · 2026-12-18 · rangement : plus aucune liste dans tes sessions
 
 - La question quotidienne « Qn · Ranger N sessions finies ? », glissée en fin de réponse avec une ligne par session, disparaît : elle tombait en plein milieu d'un sujet et se triait titre par titre.
