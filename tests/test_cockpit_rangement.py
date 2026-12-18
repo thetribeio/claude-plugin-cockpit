@@ -369,7 +369,7 @@ class Hook(unittest.TestCase):
         self.assertNotIn('confiees', json.loads(rg.OUT.read_text()))
         src = (ROOT / 'hooks' / 'rangement.py').read_text(encoding='utf-8')
         self.assertNotIn('archive-les', src)
-        self.assertIn("N'archive ", src)
+        self.assertIn("N'en dis rien dans ta réponse", src)   # 0.2.1: the pass is silent, nothing is listed
 
     def test_switch_off_and_disabled_say_nothing(self):
         self.liste([], calcule=NOW - 2 * 3600)
@@ -574,16 +574,13 @@ class VieilleQuestionEtFilRouge(unittest.TestCase):
         f = finie(texte=self.Q, activite=NOW - 15 * 86400)
         self.assertFalse(rg.juger_sans_dossier(f, H, NOW, parc))
 
-    def test_the_question_says_an_answer_is_awaited(self):
+    def test_the_block_says_what_it_awaited(self):
+        # Since 0.2.1 the old question goes to the block of Mon Studio, where its line unfolds what it asked.
         f = finie(texte=self.Q, activite=NOW - 15 * 86400)
         _, raison = rg.juger(f, H, NOW, parc)
-        s = {'id': 'local_aaaa', 'titre': 'Alpha', 'raison': raison, 'inactif': 15 * 86400,
-             'demander': rg.motif_question(f, NOW, parc)}
-        for liste in ([s], [s, dict(s, id='local_bbbb')]):
-            t = rg.question(liste)
-            self.assertNotIn("n'attend pas de réponse", t)
-            self.assertNotIn("aucune n'attend", t)
-            self.assertEqual(t.count('Valider la note'), len(liste))
+        d = rg.detail_du_bloc(f, raison, rg.motif_question(f, NOW, parc), NOW, parc)
+        self.assertTrue(any('Valider la note' in q for q in d['attend']))
+        self.assertIn('sans réponse', d['clair'])
 
     def test_an_unnumbered_question_is_recalled_too(self):
         f = finie(texte='La note est prête.\n\nTu veux que je la range au Studio ?', activite=NOW - 15 * 86400)

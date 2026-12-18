@@ -164,8 +164,10 @@ OUTILS = [
                     "sans « id », seulement la commande d'une étape de la mise en route, copiée. "
                     "Avec « dossier » (un Studio de ce Mac) et « fichier » (un chemin relatif à ce Studio) au lieu de "
                     "« id », ouvre ce document (md, pdf, docx, xlsx, image…) dans son application ; tout autre type est refusé. "
-                    "Avec « ranger » (bouton « Ranger » de la page), copie la demande d'archivage des sessions finies, "
-                    "écrite par le Mac, que le PM collera lui-même dans une session ; n'archive rien. "
+                    "Avec « ranger » (bouton « Ranger » de la page), copie la demande d'archivage des sessions du bloc "
+                    "« Sessions à archiver » (avec « ids », celles que le PM a cochées), écrite par le Mac, que le PM "
+                    "collera lui-même dans une session ; n'archive rien. Avec « garder » (un identifiant local_…), "
+                    "retire cette session du bloc et du rangement pour 30 jours ; n'archive rien. "
                     "Avec « slack » (l'adresse web d'un message, https://<espace>.slack.com/archives/…), ouvre ce message "
                     "directement dans l'app Slack de bureau ; sans elle, dans le navigateur. "
                     "Ne modifie rien d'autre.",
@@ -174,6 +176,9 @@ OUTILS = [
                                                       'dossier': {'type': 'string', 'minLength': 1, 'maxLength': 1000},
                                                       'fichier': {'type': 'string', 'minLength': 1, 'maxLength': 500},
                                                       'ranger': {'type': 'boolean'},
+                                                      'ids': {'type': 'array', 'maxItems': 100,
+                                                              'items': {'type': 'string', 'pattern': r'^local_[0-9a-f-]{36}$'}},
+                                                      'garder': {'type': 'string', 'pattern': r'^local_[0-9a-f-]{36}$'},
                                                       'slack': {'type': 'string', 'minLength': 1, 'maxLength': 500}},
                      'additionalProperties': False},
      'annotations': {'title': 'Ouvrir une session', 'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': True,
@@ -916,7 +921,9 @@ def ouvrir(arguments):
             raise ValueError("une session n'ouvre que les fichiers de son propre Studio")
         return ouvrir_fichier(arguments.get('dossier'), arguments.get('fichier'))
     if arguments.get('ranger') is True:
-        return copier_a_ranger()
+        return copier_a_ranger(ids=arguments.get('ids'))
+    if 'garder' in arguments:
+        return garder_du_rangement(arguments.get('garder'))
     sid = arguments.get('id') or ''
     copie = arguments.get('copier') or ''
     # A setup step's button (« Mise en route »): only its command to the clipboard, to paste in a new session; the
@@ -936,7 +943,7 @@ def ouvrir(arguments):
     return {'ouvert': sid}
 
 
-def copier_a_ranger(maintenant=None):
+def copier_a_ranger(maintenant=None, ids=None):
     """« Ranger » (PM, Q5, 2026-11-18): the request to archive the finished sessions, in the PM's words, to the
     clipboard. The list and the text come from the Mac's own reading (parc.a_ranger), never from the page. Nothing is
     archived here: the app refuses archive_session ordered by a hook's text, and a scheduled run cannot call it; the PM
@@ -947,6 +954,9 @@ def copier_a_ranger(maintenant=None):
     with CALCUL:
         cache = parc.charger_cache()
         liste = parc.a_ranger(parc.fiches(cache), maintenant)
+    if ids is not None:   # the ticked ones (PM, 2026-12-18): a selection inside the Mac's own list, never added to it
+        voulus = {i for i in ids if isinstance(i, str)}
+        liste = [x for x in liste if x['id'] in voulus]
     if not liste:
         raise ValueError('aucune session à ranger')
     texte = parc.texte_a_ranger(liste)
@@ -957,6 +967,24 @@ def copier_a_ranger(maintenant=None):
     parc.ecrire_atomique(parc.INTERNE / parc.RANGER_CLICS, json.dumps(clics, ensure_ascii=False, indent=1))
     noter(f"ranger : {len(liste)} session(s) copiée(s)")
     return {'copie': texte, 'sessions': [x['id'] for x in liste]}
+
+
+def garder_du_rangement(sid, maintenant=None):
+    """« Garder » in the block « Sessions à archiver » (PM, Q2, 2026-12-18: decide there, in Mon Studio): the session
+    leaves the block and every pass of the rangement for parc.GARDER_JOURS days. Nothing is archived or opened."""
+    if not isinstance(sid, str) or not re.fullmatch(r'local_[0-9a-f-]{36}', sid):
+        raise ValueError('identifiant de session invalide')
+    maintenant = maintenant or time.time()
+    charger_parc()
+    gardes = parc.gardees_rangement(maintenant)
+    titre = ''
+    for x in (parc.lire_json(parc.INTERNE / 'rangement.json', {}) or {}).get('a_ranger') or []:
+        if isinstance(x, dict) and x.get('id') == sid:
+            titre = str(x.get('titre') or '')
+    gardes[sid] = {'titre': titre, 'quand': maintenant}
+    parc.ecrire_atomique(parc.INTERNE / parc.GARDEES_RANGEMENT, json.dumps(gardes, ensure_ascii=False, indent=1))
+    noter('rangement : 1 session gardée')
+    return {'garde': sid}
 
 
 # ---------- Les autorisations confiées par le hook PermissionRequest

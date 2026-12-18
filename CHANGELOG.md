@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 · 2026-12-18 · rangement : plus aucune liste dans tes sessions
+
+- La question quotidienne « Qn · Ranger N sessions finies ? », glissée en fin de réponse avec une ligne par session, disparaît : elle tombait en plein milieu d'un sujet et se triait titre par titre.
+- Avec l'accord permanent (`rangement_sans_demander`), le travail précis fini (sous-session, ou tâche précise que tu as ouverte) part sans rien dire dans la session : tu le retrouves dans « Rangées aujourd'hui » de Mon Studio.
+- Ce qui demande ton avis (fil rouge, question restée sans réponse, suite annoncée) attend dans le bloc « Sessions à archiver » de Mon Studio. Une ligne se déplie au clic : pourquoi elle est là, les questions qu'elle attendait, la suite annoncée, le bouton pour l'ouvrir. Tu coches, « Ranger les cochées » copie la demande d'archivage ; « Garder » la retire du bloc pour 30 jours. Les sessions qui demandent ton avis partent décochées.
+- Toutes les deux semaines au plus, quand 10 sessions ou plus y attendent, une seule ligne dans une session : « N sessions pourraient être rangées : les traiter dans Mon Studio », avec le lien. Jamais la liste.
+
 ## 0.2.0 · 2026-12-17 · les conflits et les questions au client quittent le cockpit
 
 - Les conflits entre les sources d'un Studio et les questions au client sont désormais dans le plugin `conflits` (`/conflits:ouvrir`, `/conflits:questions-client`). Le cockpit n'en porte plus rien : plus d'onglet Conflits dans Mon Studio, plus de ligne « Vérifier les conflits », plus de relecture des conflits dans le point du matin, plus de conflit posé pendant le travail ni d'arrêt avant un envoi dans Jira ou Figma. `/cockpit:conflits`, `/cockpit:conflits-rattrapage` et `/cockpit:questions-client` disparaissent.

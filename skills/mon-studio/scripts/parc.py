@@ -4989,8 +4989,12 @@ def rangees_du_jour(maintenant, metas=None):
 # the page cannot archive: the click copies a request in the PM's own words, which he pastes in a session of his.
 RANGER_CLICS = 'ranger.json'   # in ~/Mon Studio/.parc: {session: {'titre', 'quand'}}, the sessions of a « Ranger » click
 ABANDONNEES = 'abandonnees.json'   # written by the connector: « Abandonner » on a stopped session's line
-RANGER_MAX = 20                # sessions in one request
+GARDEES_RANGEMENT = 'rangement-gardees.json'   # written by the connector: « Garder » in the block (rangement.GARDEES)
+RANGER_MAX = 100               # sessions in the block (PM, 2026-12-18: the whole list, in Mon Studio rather than a session)
 RANGER_JOURS = 7               # a click or an abandon older than that is forgotten
+GARDER_JOURS = 30              # a session the PM kept leaves the block for that long (rangement.GARDER_JOURS)
+# What the block unfolds under a line (rangement.detail_du_bloc), copied as is from rangement.json.
+DETAIL_BLOC = ('clair', 'inactif', 'attend', 'suite', 'fil_rouge', 'sous')
 
 
 def ranger_clics(maintenant):
@@ -4999,43 +5003,75 @@ def ranger_clics(maintenant):
             if isinstance(v, dict) and maintenant - (v.get('quand') or 0) < RANGER_JOURS * 86400}
 
 
+def gardees_rangement(maintenant):
+    g = lire_json(INTERNE / GARDEES_RANGEMENT, {})
+    return {k: v for k, v in (g if isinstance(g, dict) else {}).items()
+            if isinstance(v, dict) and isinstance(v.get('quand'), (int, float))
+            and maintenant - v['quand'] < GARDER_JOURS * 86400}
+
+
 def a_ranger(metas, maintenant):
-    """[{'id', 'titre', 'abandon'}] the sessions to put away: the stopped ones the PM gave up (« Abandonner », less than
-    7 days ago), then those hooks/rangement.py judged finished, when the rangement is on. Only a session whose card is
-    on this Mac and not archived: an archived one leaves the line at once, an unknown one is a doubt."""
+    """[{'id', 'titre', 'abandon', 'avis', + DETAIL_BLOC}] the block « Sessions à archiver »: the stopped ones the PM gave
+    up (« Abandonner », less than 7 days ago), then those hooks/rangement.py found finished or dormant, when the
+    rangement is on. `avis`: the session needs the PM's opinion (main thread, question left unanswered, suite
+    announced), so its box starts unticked; the others are finished work, ticked. Only a session whose card is on this
+    Mac and not archived: an archived one leaves the block at once, an unknown one is a doubt. One the PM kept
+    (« Garder ») leaves it GARDER_JOURS days."""
     ouvertes = {m['id']: m for m in metas if m.get('id') and not m.get('archivee') and not m.get('tache')}
     etat = lire_json(INTERNE / 'cockpit.json', {}) or {}
     calcul = lire_json(INTERNE / 'rangement.json', {}) or {}
     ab = lire_json(INTERNE / ABANDONNEES, {})
+    gardes = gardees_rangement(maintenant)
     sortie, vus = [], set()
     for sid, x in (ab if isinstance(ab, dict) else {}).items():
         if isinstance(x, dict) and maintenant - (x.get('quand') or 0) < RANGER_JOURS * 86400:
-            sortie.append((sid, True))
+            sortie.append((sid, True, {}))
     if isinstance(etat, dict) and etat.get('rangement_auto') is not False and isinstance(calcul, dict):
-        sortie += [(x.get('id'), False) for x in calcul.get('a_ranger') or [] if isinstance(x, dict)]
+        sortie += [(x.get('id'), False, x) for x in calcul.get('a_ranger') or [] if isinstance(x, dict)]
+    # A session of a project the PM hid (`projets_masques`) is not in `metas`, yet the rangement reads it and it stays in
+    # the app's sidebar: its own card is read, so that the block holds every session the reminder line counts.
+    for sid, _, _ in sortie:
+        if isinstance(sid, str) and sid not in ouvertes and re.fullmatch(r'local_[\w-]+', sid):
+            for dossier in dossiers_app():
+                o = lire_json(dossier / f'{sid}.json')
+                if isinstance(o, dict):
+                    if not o.get('isArchived') and not o.get('scheduledTaskId'):
+                        ouvertes[sid] = {'id': sid, 'titre': o.get('title') or ''}
+                    break
     liste = []
-    for sid, abandon in sortie:
-        if sid in ouvertes and sid not in vus:
+    for sid, abandon, x in sortie:
+        if sid in ouvertes and sid not in vus and sid not in gardes:
             vus.add(sid)
-            liste.append({'id': sid, 'titre': ' '.join(str(ouvertes[sid].get('titre') or '').split())[:120],
-                          'abandon': abandon})
+            ligne = {'id': sid, 'titre': ' '.join(str(ouvertes[sid].get('titre') or '').split())[:120],
+                     'abandon': abandon, 'avis': bool(x.get('demander'))}
+            ligne.update({k: x[k] for k in DETAIL_BLOC if k in x})
+            liste.append(ligne)
     return liste[:RANGER_MAX]
+
+
+RANGER_ENTETE = ("Range ces sessions que j'ai cochées dans Mon Studio : archive-les une par une avec "
+                 "mcp__ccd_session_mgmt__archive_session, sans les ouvrir ni rien faire d'autre. Si un archivage est "
+                 "refusé, passe à la suivante. Dis-moi ensuite en une ligne combien sont rangées.")
+
+
+def ligne_a_ranger(x):
+    return f"- {x['id']} ({x['titre'] or 'sans titre'})"
 
 
 def texte_a_ranger(liste):
     """The request the « Ranger » button copies: the PM's own words, the sessions by id and title, nothing else."""
     if not liste:
         return ''
-    lignes = '\n'.join(f"- {x['id']} ({x['titre'] or 'sans titre'})" for x in liste)
-    return ("Range ces sessions finies que Mon Studio me montre : archive-les une par une avec "
-            "mcp__ccd_session_mgmt__archive_session, sans les ouvrir ni rien faire d'autre. Si un archivage est refusé, "
-            "passe à la suivante. Dis-moi ensuite en une ligne combien sont rangées.\n" + lignes)
+    return RANGER_ENTETE + '\n' + '\n'.join(ligne_a_ranger(x) for x in liste)
 
 
 def a_ranger_pour_la_page(metas, maintenant):
-    """The « À ranger » line of the page: its sessions and the request its button copies."""
+    """The block « Sessions à archiver »: its sessions, and the request its button copies for the ticked ones (the
+    page joins the header and the lines of the ticked sessions, as the connector does for the clipboard)."""
     liste = a_ranger(metas, maintenant)
-    return {'a_ranger': liste, 'ranger_texte': texte_a_ranger(liste)}
+    for x in liste:
+        x['demande'] = ligne_a_ranger(x)
+    return {'a_ranger': liste, 'ranger_texte': texte_a_ranger(liste), 'ranger_entete': RANGER_ENTETE if liste else ''}
 
 
 GARDER_PAGE = ('studio', 'session', 'sous', 'lien', 'ouvrir', 'cle', 'non_lue', 'type', 'verbe', 'complet',

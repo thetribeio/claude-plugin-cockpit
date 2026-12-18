@@ -1,8 +1,10 @@
-"""Tests of the daily rangement proposal (hooks/rangement.py, 0.3.19, PM, Q7, 2026-11-25): python3 -m unittest discover -s tests
+"""Tests of what the rangement hands to a session (hooks/rangement.py, 0.2.1, PM, 2026-12-18):
+python3 -m unittest discover -s tests
 
-Once a day, in a top-level session of the desktop app, the hook asks the session to end its answer with one numbered
-question whose text it gives; it never orders an archive. On the PM's yes, `confirmer` checks the list again and notes
-it in ranger.json. Sessions, titles and folders are made up."""
+Nothing is ever listed in a working session any more (until 0.2.0, a numbered question once a day, one line per
+session: intrusive). Under the standing agreement the finished precise work goes in a silent pass; what needs the PM's
+opinion waits in the block of Mon Studio; at most every 14 days, when 10 sessions or more wait there, one line links
+it. Sessions, titles and folders are made up."""
 import _isolation  # noqa: F401 (HOME and env point to a temp folder)
 import importlib.util
 import json
@@ -46,7 +48,8 @@ class Base(unittest.TestCase):
         self.cartes.mkdir(parents=True)
         for nom, val in (('INTERNAL', parc_dir), ('STATE', parc_dir / 'cockpit.json'),
                          ('OUT', parc_dir / 'rangement.json'), ('PROPOSE', parc_dir / 'rangement-propose.json'),
-                         ('RANGER_CLICS', parc_dir / 'ranger.json')):
+                         ('RANGER_CLICS', parc_dir / 'ranger.json'), ('GARDEES', parc_dir / 'rangement-gardees.json'),
+                         ('RAPPEL_MIN', 2)):
             ancien = getattr(rg, nom)
             setattr(rg, nom, val)
             self.addCleanup(setattr, rg, nom, ancien)
@@ -87,56 +90,61 @@ class Base(unittest.TestCase):
         return rg.proposer(entree if entree is not None else {'prompt': 'Fais le point sur Alpha.'}, maintenant)
 
 
-class Proposition(Base):
-    def test_asks_a_question_never_orders_an_archive(self):
+class Rappel(Base):
+    """Without the standing agreement nothing is archived from a session: the sessions wait in the block of Mon
+    Studio, and one line, at most every 14 days, says how many and links the block (PM, Q1, 2026-12-18)."""
+
+    def test_one_line_never_the_list_nor_a_question(self):
+        self.ecrire('cockpit.json', {'page': 'https://claude.ai/artifact/AbC-123'})
         t = self.proposer()
-        self.assertIn('Qn · Ranger 2 sessions finies ? :', t)
-        self.assertIn("N'archive rien de toi-même", t)
-        self.assertIn(f'[Alpha · Vérifier un lien](#{A})', t)
-        self.assertIn(f'[Beta · Relire une note](#{B})', t)
-        self.assertIn('1) **Les ranger** (recommandé)', t)
-        self.assertIn('2) **Les garder**', t)
-        self.assertIn("Elles restent récupérables dans les archivées", t)
-        self.assertIn('rangement.py" confirmer', t)
+        self.assertIn('2 sessions pourraient être rangées : [les traiter dans Mon Studio]'
+                      '(https://claude.ai/artifact/AbC-123).', t)
+        for absent in (A, B, 'Alpha · Vérifier', 'Qn', 'archive_session', 'confirmer'):
+            self.assertNotIn(absent, t)
 
-    def test_the_tone_the_pm_asked_for(self):
-        t = self.proposer()
-        for morceau in ("lancées par moi (ou par d'autres sessions)", "ne font plus rien depuis plus d'un jour",
-                        "tout ce qu'elles ont produit est enregistré au Studio",
-                        "aucune n'attend de réponse de ta part", 'On les archive pour alléger ta liste ?'):
-            self.assertIn(morceau, t)
+    def test_the_line_is_no_numbered_question_and_asks_nothing(self):
+        ligne = rg.ligne_rappel(12, 'https://claude.ai/artifact/AbC-123')
+        self.assertNotIn('?', ligne)
+        self.assertEqual(ligne.count('\n'), 0)
+        msg = 'Fait.\n\n' + ligne + '\n\nRien à faire de ton côté.'
+        self.assertEqual([it for it in parc.a_trancher(msg)[0] if it.get('num')], [])
 
-    def test_reasons_in_plain_words(self):
-        t = self.proposer()
-        self.assertIn('lancée par « Alpha · Suivi », a rendu son rapport, sans activité depuis plus d\'un jour', t)
-        self.assertIn('lancée comme une tâche ponctuelle (« [jetable] »), a rendu son rapport, sans activité '
-                      'depuis 2 jours', t)
+    def test_without_a_known_page_the_words_alone(self):
+        self.assertIn('2 sessions pourraient être rangées : les traiter dans Mon Studio.', self.proposer())
 
-    def test_one_session_in_the_singular(self):
-        self.ecrire('rangement.json', {'calcule': NOW - 600, 'a_ranger': [{'id': A, 'titre': 'x', 'raison': 'r'}]})
-        t = self.proposer()
-        self.assertIn('Qn · Ranger 1 session finie ? :', t)
-        self.assertIn('1) **La ranger** (recommandé)', t)
-        self.assertIn('Elle reste récupérable', t)
+    def test_ten_sessions_at_least_by_default(self):
+        rg.RAPPEL_MIN = 10
+        self.assertEqual(self.proposer(), '')
+        self.assertFalse((self.parc_dir / 'rangement-propose.json').exists())
 
-    def test_the_question_passes_the_format_check(self):
-        for ids in ([A], [A, B]):
-            liste = [{'id': i, 'titre': 'Alpha · Une tâche assez longue pour voir', 'raison': 'r',
-                      'inactif': 40 * 3600} for i in ids]
-            msg = 'Fait.\n\nÀ trancher\n\n' + rg.question(liste).replace('Qn', 'Q7')
-            items = [it for it in parc.a_trancher(msg)[0] if it.get('num')]
-            self.assertEqual(len(items), 1)
-            self.assertEqual(fq.ecarts(parc, items[0]), [])
-
-    def test_once_a_day(self):
+    def test_every_two_weeks_at_most(self):
         self.assertTrue(self.proposer())
-        self.assertEqual(self.proposer(maintenant=NOW + 60), '')
-        etat = json.loads((self.parc_dir / 'rangement-propose.json').read_text())
-        self.assertEqual(etat['ids'], [A, B])
-        self.assertEqual(etat['session'], ICI)
+        for jours in (0.01, 1, 13):
+            self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
+                                               calcule=NOW + jours * 86400 - 60))
+            self.assertEqual(self.proposer(maintenant=NOW + jours * 86400), '', jours)
         self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
-                                           calcule=NOW + 86400 - 60))
-        self.assertTrue(self.proposer(maintenant=NOW + 86400))
+                                           calcule=NOW + 14 * 86400 - 60))
+        self.assertTrue(self.proposer(maintenant=NOW + 14 * 86400))
+
+    def test_a_session_the_pm_kept_is_not_counted(self):
+        self.ecrire('rangement-gardees.json', {A: {'titre': 'x', 'quand': NOW - 86400}})
+        self.assertEqual(self.proposer(), '')   # one left, under the threshold of 2
+        self.ecrire('rangement-gardees.json', {A: {'titre': 'x', 'quand': NOW - 31 * 86400}})
+        self.assertTrue(self.proposer())        # kept 30 days only
+
+    def test_nothing_at_night(self):
+        rg.JOURNEE = (8, 20)
+        nuit = 1_999_990_800.0   # 2033-05-18 00:00 in Paris
+        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()), calcule=nuit - 60))
+        self.carte(A, title='x', lastActivityAt=(nuit - 30 * 3600) * 1000, spawnedFrom={'sessionId': MERE})
+        self.carte(B, title='x', lastActivityAt=(nuit - 50 * 3600) * 1000)
+        os.environ['TZ'] = 'Europe/Paris'
+        self.addCleanup(os.environ.pop, 'TZ', None)
+        import time as _t
+        _t.tzset()
+        self.addCleanup(_t.tzset)
+        self.assertEqual(self.proposer(maintenant=nuit), '')
 
     def test_preview_notes_nothing(self):
         self.assertTrue(rg.proposer({}, NOW, apercu=True))
@@ -169,52 +177,31 @@ class Proposition(Base):
         (self.cartes / f'{ICI}.json').unlink()
         self.assertEqual(self.proposer(), '')
 
-    def test_drops_archived_active_or_own_session(self):
+    def test_archived_or_active_sessions_are_not_counted(self):
         self.carte(A, title='x', isArchived=True)
         self.carte(B, title='x', lastActivityAt=NOW * 1000)   # active since the list was computed
         self.assertEqual(self.proposer(), '')
 
-    def test_this_session_is_never_proposed(self):
-        self.ecrire('rangement.json', {'calcule': NOW - 600, 'a_ranger': [{'id': ICI, 'titre': 'x', 'raison': 'r'}]})
+    def test_this_session_is_not_counted(self):
+        self.ecrire('rangement.json', {'calcule': NOW - 600, 'a_ranger': [{'id': ICI, 'titre': 'x', 'raison': 'r'},
+                                                                         {'id': A, 'titre': 'x', 'raison': 'r'}]})
         self.assertEqual(self.proposer(), '')
 
-    def test_old_list_is_not_proposed(self):
+    def test_old_list_is_not_used(self):
         self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
                                            calcule=NOW - 2 * 86400))
         self.assertEqual(self.proposer(), '')
 
-    def test_without_asking_mode(self):
-        self.ecrire('cockpit.json', {'rangement_sans_demander': True})
-        t = self.proposer()
-        self.assertIn('accord permanent', t)
-        self.assertNotIn('Qn ·', t)
-        self.assertIn('rangement.py" confirmer', t)
-        self.assertIn('Rangé :', t)
-        self.assertIn(f'confirmer --ids {A}', t)
-        self.assertIn('#' + B, t)   # every checked session since Q4 (2026-11-25)
-        etat = json.loads((self.parc_dir / 'rangement-propose.json').read_text())
-        self.assertEqual(etat['mode'], 'sans_demander')
-
-    def test_a_session_the_pm_kept_is_never_archived_without_asking(self):
-        self.assertTrue(self.proposer())                      # question mode: A and B put to the PM, he keeps them
-        self.ecrire('cockpit.json', {'rangement_sans_demander': True})
-        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
-                                           calcule=NOW + 86400 - 60))
-        self.assertEqual(self.proposer(maintenant=NOW + 86400), '')
-
-    def test_question_mode_names_the_sessions_for_the_check(self):
-        self.assertIn(f'confirmer --ids {A},{B}', self.proposer())
-
-    def test_hook_entry_point_prints_the_proposal(self):
+    def test_hook_entry_point_prints_the_line(self):
         self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
                                            calcule=NOW - 60))
-        self.assertIn('Ranger 2 sessions finies', rg.hook({'prompt': 'Bonjour', 'cwd': str(pathlib.Path.home() / 'Mon Studio')}, NOW))
+        self.assertIn('2 sessions pourraient être rangées',
+                      rg.hook({'prompt': 'Bonjour', 'cwd': str(pathlib.Path.home() / 'Mon Studio')}, NOW))
 
 
 class AvecAccord(Base):
-    """0.1.7 (PM, Q1 and Q3, 2026-12-15): with the standing agreement, a session that carries `demander` (opened by
-    the PM, or whose last message announced a suite) never goes without asking: it comes in a question, once a day,
-    then is left alone 7 days."""
+    """With the standing agreement the finished precise work goes in a pass, silent in the session (PM, Q3,
+    2026-12-18: « seulement dans Mon Studio »); a session that carries `demander` never goes without asking."""
 
     def setUp(self):
         super().setUp()
@@ -222,48 +209,64 @@ class AvecAccord(Base):
         self.ecrire('rangement.json', {'calcule': NOW - 600, 'a_ranger': [
             {'id': A, 'titre': 'Alpha · Vérifier un lien',
              'raison': 'lancée par « Alpha · Suivi », rapport rendu, rien à trancher, inactive depuis 30 h'},
-            {'id': B, 'titre': 'Beta · Relire une note', 'demander': 'ouverte par toi',
+            {'id': B, 'titre': 'Beta · Relire une note', 'demander': 'fil rouge, tu y es revenu plusieurs jours',
              'raison': 'ouverte par toi, rapport rendu, rien à trancher, inactive depuis 50 h'}]})
 
-    def test_silent_pass_and_question_apart(self):
+    def test_silent_pass_of_the_finished_work_only(self):
         t = self.proposer()
-        silencieuse, _, question = t.partition('question de rangement du jour')
-        self.assertIn(f'confirmer --ids {A}', silencieuse)
-        self.assertNotIn(B, silencieuse)
-        self.assertIn('Qn · Ranger 1 session finie ? :', question)
-        self.assertIn(f'#{B}', question)
-        self.assertIn('ouverte par toi, rien d\'ouvert', question)
-        self.assertIn(f'confirmer --ids {B}', question)
-        self.assertIn('dans 7 jours', question)
-        self.assertNotIn(f'#{A}', question)
+        self.assertIn('accord permanent', t)
+        self.assertIn(f'confirmer --ids {A}', t)
+        self.assertIn("N'en dis rien dans ta réponse : ni ligne, ni liste, ni question", t)
+        self.assertNotIn(B, t)
+        for absent in ('Qn', 'Rangé :', 'pourraient être rangées'):
+            self.assertNotIn(absent, t)
+        etat = json.loads((self.parc_dir / 'rangement-propose.json').read_text())
+        self.assertEqual(etat['ids'], [A])
+        self.assertEqual(etat['quand'], NOW)
 
-    def test_question_once_a_day_then_seven_days_of_peace(self):
-        self.assertIn(f'#{B}', self.proposer())
-        t = self.proposer(maintenant=NOW + 2 * 3600)          # next hourly pass: A again, no question
-        self.assertNotIn(f'#{B}', t)
-        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
-                                           calcule=NOW + 86400 - 60))
-        self.assertNotIn(f'#{B}', self.proposer(maintenant=NOW + 86400))   # kept by the PM: 7 days
-        self.ecrire('rangement.json', dict(json.loads((self.parc_dir / 'rangement.json').read_text()),
-                                           calcule=NOW + 8 * 86400 - 60))
-        self.assertIn(f'#{B}', self.proposer(maintenant=NOW + 8 * 86400))
+    def test_once_an_hour(self):
+        self.assertTrue(self.proposer())
+        self.assertEqual(self.proposer(maintenant=NOW + 600), '')
+        self.assertIn(A, self.proposer(maintenant=NOW + 3601))
 
-    def test_a_suite_is_named_in_the_question(self):
+    def test_a_session_the_pm_kept_never_goes(self):
+        self.ecrire('rangement-gardees.json', {A: {'titre': 'x', 'quand': NOW - 60}})
+        self.assertEqual(self.proposer(), '')
+
+    def test_the_reminder_counts_only_what_needs_the_pm(self):
         calcul = json.loads((self.parc_dir / 'rangement.json').read_text())
-        calcul['a_ranger'][1]['demander'] = 'son dernier message annonçait une suite (« reste à jouer avec toi »)'
-        calcul['a_ranger'][1]['raison'] = 'lancée par « Beta · Passe », rapport rendu, rien à trancher'
+        calcul['a_ranger'].append({'id': MERE, 'titre': 'Gamma', 'demander': 'ouverte par toi', 'raison': 'r'})
         self.ecrire('rangement.json', calcul)
+        self.carte(MERE, title='Gamma', lastActivityAt=(NOW - 50 * 3600) * 1000)
         t = self.proposer()
-        self.assertIn('annonçait une suite (« reste à jouer avec toi »)', t)
-        self.assertIn("vérifie qu'elle est jouée ou abandonnée", t)
+        silencieuse, _, rappel = t.partition('rappel de rangement')
+        self.assertIn(f'confirmer --ids {A}', silencieuse)
+        self.assertIn('2 sessions pourraient être rangées', rappel)
+        self.assertNotIn(A, rappel)
 
-    def test_the_question_passes_the_format_check(self):
-        liste = [{'id': i, 'titre': 'Alpha · Une tâche', 'raison': 'ouverte par toi', 'inactif': 40 * 3600,
-                  'demander': 'ouverte par toi'} for i in (A, B)]
-        msg = 'Fait.\n\nÀ trancher\n\n' + rg.question(liste).replace('Qn', 'Q7')
-        items = [it for it in parc.a_trancher(msg)[0] if it.get('num')]
-        self.assertEqual(len(items), 1)
-        self.assertEqual(fq.ecarts(parc, items[0]), [])
+
+class DetailDuBloc(unittest.TestCase):
+    """What a line of the block unfolds (PM, Q2, 2026-12-18): why it is there, what it asked, the suite announced."""
+
+    def test_the_questions_it_left_and_why_it_is_there(self):
+        texte = ("Fait.\n\nÀ trancher\n\nQ4 · Envoyer le mail ? : Tu l'envoies depuis Gmail.\n\n"
+                 "Q5 · Garder la ligne ? : Elle reste au tableau.\n")
+        f = {'texte': texte, 'activite': NOW - 20 * 86400, 'parent': None, 'humains': 2, 'jours_pm': 1}
+        d = rg.detail_du_bloc(f, 'ouverte par toi, sa question est restée sans réponse', 'sa question est restée '
+                              'sans réponse (« Q4 · Envoyer le mail »)', NOW, parc)
+        self.assertEqual(d['attend'], ['Q4 · Envoyer le mail ?', 'Q5 · Garder la ligne ?'])
+        self.assertIn('sans activité depuis 20 jours', d['clair'])
+        self.assertFalse(d['sous'])
+        self.assertNotIn('suite', d)
+
+    def test_a_suite_and_a_main_thread(self):
+        f = {'texte': 'Rapport rendu. La passe reste à jouer avec toi lundi.\n\nRien à faire de ton côté.',
+             'activite': NOW - 9 * 86400, 'parent': 'local_x', 'humains': 0, 'jours_pm': 5}
+        d = rg.detail_du_bloc(f, 'lancée par « Alpha », rapport rendu', 'son dernier message annonçait une suite',
+                              NOW, parc)
+        self.assertIn('reste à jouer avec toi', d['suite'])
+        self.assertTrue(d['sous'])
+        self.assertNotIn('attend', d)
 
 
 class Confirmer(Base):

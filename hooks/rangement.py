@@ -4,9 +4,9 @@
 
     python3 rangement.py lister [--heures N] [--json]   # dry run: every open session, kept or to archive, and why
     python3 rangement.py calculer                       # writes ~/Mon Studio/.parc/rangement.json (run detached)
-    python3 rangement.py hook                           # UserPromptSubmit: keeps the list fresh, proposes (see below)
-    python3 rangement.py proposer [--apercu]            # the day's proposal for this session (--apercu: noted nowhere)
-    python3 rangement.py confirmer [--max N]            # on the PM's yes: the list checked again, noted in ranger.json
+    python3 rangement.py hook                           # UserPromptSubmit: keeps the list fresh, the pass, the reminder
+    python3 rangement.py proposer [--apercu]            # what this session would get now (--apercu: noted nowhere)
+    python3 rangement.py confirmer [--max N]            # before archiving: the list checked again, noted in ranger.json
 
 The list is computed without a model, from the app's session cards and the transcripts (parc.py). A session is
 archived only when ALL of these hold; the first one that fails is the reason it stays:
@@ -49,14 +49,16 @@ opened (tried 2026-11-16: « needs a person's approval, and nobody has opened th
 refuses it too when the order comes from a hook's text handed to an unrelated session (2026-11-18, twice on the same
 session: « judged dangerous »). So nothing here hands an order to a session any more: the list is a line of Mon Studio,
 « N sessions finies à ranger », whose « Ranger » button copies a request in the PM's words (parc.texte_a_ranger) that he
-pastes in a session of his; his message is his consent. Since 0.3.19 (PM, Q7, 2026-11-25) the hook also asks it,
-once a day, in a top-level session of the desktop app: a numbered question the session ends its answer with, his « 1 »
-being his consent (proposer, confirmer; off with `rangement_propose: false`; `rangement_sans_demander`, off by default,
-is the standing agreement: since 0.3.35 its pass comes at the PM's message, at most once an hour, from 8 to 20 h, and
-the session announces in one line what it archived). The sessions of a click or a yes are noted in .parc/ranger.json, and
-once archived they move to `rangees` of rangement.json, which the page shows as « Rangées aujourd'hui ». The stopped
-sessions the PM gave up (« Abandonner », .parc/abandonnees.json) join the same line. Off with `install.py switch
-rangement off` (`"rangement_auto": false`), and silent once Mon Studio is disabled. Nothing here writes
+pastes in a session of his; his message is his consent. Since 0.2.1 (PM, 2026-12-18) nothing is ever listed in a
+working session: under the standing agreement (`rangement_sans_demander`, off by default) the finished precise work
+goes at the PM's message, at most once an hour, from 8 to 20 h, the session archiving it without a word; what needs
+his opinion waits in the block « Sessions à archiver » of Mon Studio, where a line unfolds what the session asked and
+« Garder » leaves it alone 30 days; at most every 14 days, when 10 sessions or more wait there, one line in a session
+links the block (off with `rangement_propose: false`). Until 0.2.0 the hook asked a numbered question once a day, with
+a line per session (Q7, 2026-11-25): intrusive in the middle of a subject. The sessions of a click or a pass are noted
+in .parc/ranger.json, and once archived they move to `rangees` of rangement.json, which the page shows as « Rangées
+aujourd'hui ». The stopped sessions the PM gave up (« Abandonner », .parc/abandonnees.json) join the block. Off with
+`install.py switch rangement off` (`"rangement_auto": false`), and silent once Mon Studio is disabled. Nothing here writes
 ~/.claude/settings.json.
 """
 import argparse
@@ -727,12 +729,39 @@ def calculer(maintenant=None):
     a_ranger = []
     if allume:
         a_ranger = [dict({'id': f['id'], 'titre': f['titre'], 'raison': pourquoi},
-                         **({'demander': motif} if motif else {}))
+                         **({'demander': motif} if motif else {}), **detail_du_bloc(f, pourquoi, motif, maintenant, parc))
                     for f, ok, pourquoi in releve(maintenant, parc) if ok
                     for motif in [motif_question(f, maintenant, parc)]]
     ecrire_atomique(OUT, {'calcule': maintenant, 'heures': heures, 'allume': allume, 'a_ranger': a_ranger,
                           'rangees': rangees})
     return a_ranger
+
+
+def detail_du_bloc(f, raison, demander, maintenant, parc=None):
+    """What the block « Sessions à archiver » of Mon Studio unfolds under a session's line (PM, Q2, 2026-12-18:
+    « cliquer sur la ligne, comme ça nous donne un détail », to decide there): why it is there in plain words, since
+    when it does nothing, the questions it left unanswered (titles) or the sentence that asks, the suite its last message
+    announced, and whether it is a main thread."""
+    inactif = maintenant - (f.get('activite') or maintenant)
+    attend = []
+    if parc is not None and f.get('texte') and a_une_question(f, parc):
+        numerotees, _ = parc.a_trancher(f['texte'])
+        attend = [court(' '.join(re.sub(r'[*_`«»]', ' ', str(q.get('titre') or '')).split()), 120)
+                  for q in numerotees][:6]
+        attend = [t for t in attend if t]
+        if not attend:
+            phrase = ce_qui_attend(f.get('texte')) or court(f.get('besoin_texte'), 160)
+            attend = [phrase] if phrase else []
+    d = {'clair': raison_en_clair(raison, inactif, demander or ''), 'inactif': round(inactif),
+         'sous': not ouverte_par_pm(f)}
+    if attend:
+        d['attend'] = attend
+    suite = suite_annoncee(f.get('texte'))
+    if suite:
+        d['suite'] = suite
+    if fil_rouge(f):
+        d['fil_rouge'] = True
+    return d
 
 
 def lancer_calcul_detache():
@@ -755,10 +784,9 @@ def lancer_calcul_detache():
 
 def hook(entree, maintenant=None):
     """The UserPromptSubmit hook: starts the computation in the background when the list is more than an hour old, and,
-    in a top-level session of the desktop app, prints the proposal (proposer): a question once a day, or, with the
-    standing agreement, a pass at most once an hour in the day (since 0.3.35); otherwise prints nothing.
-    Until 0.3.9 it handed the list to the PM's next top-level session as an order to archive; the app refuses that
-    order in auto mode (it comes from a hook, not from the PM), so since 0.3.19 it hands a question to ask instead."""
+    in a top-level session of the desktop app, prints what is due (proposer): with the standing agreement, a silent pass
+    at most once an hour in the day; at most every 14 days, the reminder line; otherwise prints nothing. Never a list
+    of sessions nor a question (PM, 2026-12-18)."""
     maintenant = maintenant or time.time()
     allume, _ = reglages()
     if not allume:
@@ -775,27 +803,34 @@ def hook(entree, maintenant=None):
     except Exception:   # noqa: BLE001 (a hook never breaks the PM's message)
         return ''
 
-# --- the daily proposal (0.3.19, PM, Q7, 2026-11-25) --------------------------------------------------------------
+# --- the pass and the reminder (0.2.1, PM, 2026-12-18) -----------------------------------------------------------
 #
-# The « Ranger » line of the board alone left the PM with no proposal at all (last pass 2026-11-19). The app refused
-# archive_session when a hook's text ordered it (auto mode, 2026-11-18), and accepted it when the PM asked in his own
-# session (2026-11-23). So the hook orders nothing: once a day, in a top-level session of the desktop app, it asks the
-# session to end its answer with one numbered question whose text it gives; the PM's « 1 » is his consent. On that
-# answer, `confirmer` checks the list again (a session active since, or a worktree whose work is not in main, is kept)
-# and notes the confirmed sessions in ranger.json like the button, so that « Rangées aujourd'hui » follows.
-# `rangement_sans_demander` (off by default) is the trial of a standing agreement: the session archives the checked
-# list without asking, then says so in one line.
+# Until 0.2.0 the hook asked the session, once a day, to end its answer with a numbered question listing every session
+# that waited for the PM (« Q62 · Ranger 20 sessions finies ou dormantes ? », one line each). The PM, 2026-12-18:
+# intrusive in the middle of a subject, long to sort title by title. Since then nothing is listed in a working session:
+#   - the finished precise work (a sub-session, or a precise task the PM opened) goes without asking, under the standing
+#     agreement (`rangement_sans_demander`): a pass at the PM's message, at most once an hour, in the day, and the
+#     session says nothing about it (Q3: the PM sees them in Mon Studio, « Rangées aujourd'hui »);
+#   - what needs his opinion (main thread, question left unanswered, suite announced) waits in the block « Sessions à
+#     archiver » of Mon Studio, where he unfolds a line to read what it asked, ticks, and keeps or archives (Q2);
+#   - at most every RAPPEL_JOURS days, when RAPPEL_MIN sessions or more wait there, one short line in a session links
+#     the block (Q1: « une fois par semaine, voire toutes les 2 semaines »).
+# The app refuses archive_session ordered by a hook's text to an unrelated session in auto mode (2026-11-18), and
+# accepts it under the standing agreement written in the PM's rules (passes since 2026-11-30): the pass keeps that form.
 
-PROPOSE = INTERNAL / 'rangement-propose.json'   # {'jour', 'session', 'quand', 'ids'}: the day's proposal, once a day
+PROPOSE = INTERNAL / 'rangement-propose.json'   # {'session', 'quand', 'ids', 'rappel_quand', 'rappel_n'}
 ARCHIVE_CHECK = PLUGIN_ROOT / 'skills' / 'mon-studio' / 'scripts' / 'archive_check.py'
-FRAIS_S = 24 * 3600        # a list computed longer ago than that is not proposed
-PROPOSE_MAX = 20           # sessions in one question (parc.RANGER_MAX)
-ESSAI_MAX = PROPOSE_MAX    # without asking: every checked session (trial of one a day passed, PM, Q4, 2026-11-25)
+FRAIS_S = 24 * 3600        # a list computed longer ago than that is not acted on
+ESSAI_MAX = 20             # sessions archived in one pass
 RANGER_JOURS = 7           # a ranger.json entry older than that is forgotten (parc.RANGER_JOURS)
 # Without asking (standing agreement): a pass at the PM's message, at most once an hour, in the day only (PM,
-# 2026-11-30: « peu après la fin de leur travail »; nothing leaves at night, 2026-10-16). A question stays once a day.
+# 2026-11-30: « peu après la fin de leur travail »; nothing leaves at night, 2026-10-16).
 PASSE_S = 3600
-JOURNEE = (8, 20)          # local hours [start, end) of the passes without asking
+JOURNEE = (8, 20)          # local hours [start, end) of the passes and the reminder
+RAPPEL_JOURS = 14          # the reminder line, at most every two weeks (PM, Q1, 2026-12-18)
+RAPPEL_MIN = 10            # ... and only when that many sessions wait in the block
+GARDEES = INTERNAL / 'rangement-gardees.json'   # written by the connector: « Garder » in the block, {id: {'titre', 'quand'}}
+GARDER_JOURS = 30          # a session the PM kept leaves the block and every pass for that long
 
 
 def en_journee(maintenant):
@@ -860,43 +895,42 @@ def raison_en_clair(raison, inactif, demander=''):
     return f"{origine}, a rendu son rapport, sans activité depuis {depuis(inactif)}"
 
 
-def deja_proposees(etat, maintenant):
-    """{session: when} the sessions put to the PM as a question in the last RANGER_JOURS days. One he kept (still open)
-    is never archived without asking (PM, 2026-11-25: « garde-les pour l'instant »)."""
-    etat = etat if isinstance(etat, dict) else {}
-    d = {k: v for k, v in (etat.get('proposees') or {}).items() if isinstance(v, (int, float))}
-    if etat.get('mode') == 'question' and isinstance(etat.get('quand'), (int, float)):
-        for i in etat.get('ids') or []:
-            d.setdefault(i, etat['quand'])
-    return {k: v for k, v in d.items() if maintenant - v < RANGER_JOURS * 86400}
+def gardees(maintenant):
+    """{session: when} the sessions the PM kept from the block (« Garder ») less than GARDER_JOURS days ago."""
+    g = lire_json(GARDEES, {})
+    return {k: v.get('quand') for k, v in (g if isinstance(g, dict) else {}).items()
+            if isinstance(v, dict) and isinstance(v.get('quand'), (int, float))
+            and maintenant - v['quand'] < GARDER_JOURS * 86400}
+
+
+def page_mon_studio():
+    """The address of the PM's pinned Mon Studio page (cockpit.json `page`), or ''."""
+    etat = lire_json(STATE, {}) or {}
+    page = etat.get('page') if isinstance(etat, dict) else None
+    return page if isinstance(page, str) and re.fullmatch(r'https://claude\.ai/artifact/[\w-]+', page) else ''
 
 
 def a_proposer(entree, maintenant):
-    """{'sans': [...], 'question': [...]}: the sessions to archive without asking in this pass (standing agreement),
-    and those to put to the PM as a question today ([{'id', 'titre', 'raison', 'inactif', 'demander'}]). Both empty
-    when nothing is due: not in the desktop app, off, a message that is not the PM's, a session started by another
-    one, a list too old, or no session still open and idle since the list was computed.
-    A main thread, a question without an answer for 14 days, or a last message that announces a suite, carries
-    `demander`: never archived without asking, put to the PM once a day, then left alone RANGER_JOURS days."""
-    rien = {'sans': [], 'question': []}
+    """{'sans': [...], 'rappel': n}: the sessions to archive without asking in this pass (standing agreement:
+    [{'id', 'titre', 'raison', 'inactif'}]), and the number of sessions waiting in the block of Mon Studio when the
+    reminder line is due (0 otherwise). Nothing when: not in the desktop app, off, at night, a message that is not the
+    PM's, a session started by another one, a list too old.
+    A session that carries `demander` (main thread, question left unanswered, suite announced) is never archived
+    without asking; one the PM kept from the block is left alone GARDER_JOURS days."""
+    rien = {'sans': [], 'rappel': 0}
     hote = (os.environ.get('CLAUDE_CODE_HOST_SESSION_ID') or '').strip()
-    if not hote or not reglages_proposition()[0]:
+    propose, sans_demander = reglages_proposition()
+    if not hote or not propose or not en_journee(maintenant):
         return rien
     prompt = entree.get('prompt') if isinstance(entree, dict) else None
     if isinstance(prompt, str) and prompt.lstrip().startswith(PAS_DU_PM):
         return rien
-    jour = time.strftime('%Y-%m-%d', time.localtime(maintenant))
     precedente = lire_json(PROPOSE, {}) or {}
     precedente = precedente if isinstance(precedente, dict) else {}
-    sans_demander = reglages_proposition()[1]
-    if sans_demander:
-        derniere = precedente.get('quand')
-        passe_due = en_journee(maintenant) and not (isinstance(derniere, (int, float)) and maintenant - derniere < PASSE_S)
-        question_due = en_journee(maintenant) and precedente.get('jour_question') != jour
-    else:
-        passe_due = False
-        question_due = not (precedente.get('jour') == jour and precedente.get('mode') != 'sans_demander')
-    if not passe_due and not question_due:
+    derniere, rappel = precedente.get('quand'), precedente.get('rappel_quand')
+    passe_due = sans_demander and not (isinstance(derniere, (int, float)) and maintenant - derniere < PASSE_S)
+    rappel_due = not (isinstance(rappel, (int, float)) and maintenant - rappel < RAPPEL_JOURS * 86400)
+    if not passe_due and not rappel_due:
         return rien
     ici = carte(hote)
     if ici is None or ici.get('scheduledTaskId'):
@@ -907,13 +941,10 @@ def a_proposer(entree, maintenant):
     quand = calcul.get('calcule') if isinstance(calcul, dict) else None
     if not isinstance(quand, (int, float)) or maintenant - quand > FRAIS_S:
         return rien
-    gardees = deja_proposees(precedente, maintenant)
-    sortie = {'sans': [], 'question': []}
+    gardes = gardees(maintenant)
+    sans, au_bloc = [], 0
     for x in calcul.get('a_ranger') or []:
-        if not isinstance(x, dict) or x.get('id') in (None, hote):
-            continue
-        demander = x.get('demander') or ''
-        if x['id'] in gardees and (sans_demander or demander):
+        if not isinstance(x, dict) or x.get('id') in (None, hote) or x['id'] in gardes:
             continue
         c = carte(x['id'])
         if c is None or c.get('isArchived'):
@@ -921,14 +952,13 @@ def a_proposer(entree, maintenant):
         activite = (c.get('lastActivityAt') or 0) / 1000
         if activite > quand:
             continue
-        s = {'id': x['id'], 'titre': ' '.join(str(c.get('title') or x.get('titre') or '').split()),
-             'raison': x.get('raison') or '', 'inactif': maintenant - activite, 'demander': demander}
-        if sans_demander and not demander:
+        if sans_demander and not x.get('demander'):
             if passe_due:
-                sortie['sans'].append(s)
-        elif question_due:
-            sortie['question'].append(s)
-    return {'sans': sortie['sans'][:ESSAI_MAX], 'question': sortie['question'][:PROPOSE_MAX]}
+                sans.append({'id': x['id'], 'titre': ' '.join(str(c.get('title') or x.get('titre') or '').split()),
+                             'raison': x.get('raison') or '', 'inactif': maintenant - activite})
+        else:
+            au_bloc += 1
+    return {'sans': sans[:ESSAI_MAX], 'rappel': au_bloc if rappel_due and au_bloc >= RAPPEL_MIN else 0}
 
 
 def commande_confirmer(ids=None):
@@ -940,52 +970,6 @@ def lien(x):
     return f"[{titre}](#{x['id']})"
 
 
-def question(liste):
-    """The numbered question, « Qn » left for the session to number, worded as the PM asked (Q7, 2026-11-25)."""
-    n = len(liste)
-    x = depuis(min(s['inactif'] for s in liste))
-    mixte = any(s.get('demander') for s in liste)
-    suite = any((s.get('demander') or '').startswith('son dernier message') for s in liste)
-    dort = sum((s.get('demander') or '').startswith('sa question') for s in liste)
-    attente = ("n'attend pas de réponse de ta part" if n == 1 else "aucune n'attend de réponse de ta part") if not dort \
-        else ("attend une réponse de toi depuis : la ranger, c'est laisser tomber sa question" if n == 1 else
-              f"{dort} attend{'ent' if dort > 1 else ''} une réponse de toi depuis plus de {QUESTION_JOURS} jours : "
-              "les ranger, c'est laisser tomber leurs questions")
-    verifier = (" Pour celle dont le dernier message annonçait une suite, vérifie qu'elle est jouée ou abandonnée."
-                if n == 1 else " Pour celles dont le dernier message annonçait une suite, vérifie qu'elle est jouée "
-                "ou abandonnée.") if suite else ''
-    if n == 1:
-        titre = 'Ranger 1 session finie ?' if not dort else 'Ranger 1 session en attente de toi ?'
-        if mixte:
-            corps = (f"Cette session ne fait plus rien depuis {x} et {attente}.{verifier} On "
-                     "l'archive pour alléger ta liste ? Elle reste récupérable dans les archivées.")
-        else:
-            corps = (f"Cette session a été lancée par moi (ou par une autre session), elle ne fait plus rien depuis {x}, "
-                     "tout ce qu'elle a produit est enregistré au Studio, elle n'attend pas de réponse de ta part. On "
-                     "l'archive pour alléger ta liste ? Elle reste récupérable dans les archivées.")
-        oui, non = 'La ranger', 'La garder'
-        dit_oui, dit_non = "je l'archive maintenant", 'elle reste dans ta liste, je te reposerai la question ' + (
-            f'dans {RANGER_JOURS} jours' if mixte else 'demain')
-    else:
-        titre = f'Ranger {n} sessions finies ?' if not dort else f'Ranger {n} sessions finies ou dormantes ?'
-        if mixte:
-            corps = (f"Ces {n} sessions ne font plus rien depuis {x} au moins, {attente}.{verifier} "
-                     "On les archive pour alléger ta liste ? Tu peux n'en garder que certaines. Elles "
-                     "restent récupérables dans les archivées.")
-        else:
-            corps = (f"Ces {n} sessions ont été lancées par moi (ou par d'autres sessions), elles ne font plus rien depuis "
-                     f"{x}, tout ce qu'elles ont produit est enregistré au Studio, aucune n'attend de réponse de ta part. "
-                     "On les archive pour alléger ta liste ? Elles restent récupérables dans les archivées.")
-        oui, non = 'Les ranger', 'Les garder'
-        dit_oui, dit_non = 'je les archive maintenant', 'elles restent dans ta liste, je te reposerai la question ' + (
-            f'dans {RANGER_JOURS} jours' if mixte else 'demain')
-    lignes = '\n'.join(f"- {lien(s)} : {raison_en_clair(s['raison'], s['inactif'], s.get('demander') or '')}."
-                       for s in liste)
-    return (f"Qn · {titre} : {corps}\n{lignes}\n1) **{oui}** (recommandé) : {dit_oui}.\n2) **{non}** : {dit_non}.\n"
-            "Pourquoi : ta liste de sessions s'allège, rien de ce qu'elles ont fait n'est perdu. Si tu ne fais rien : "
-            "elles restent dans ta liste.")
-
-
 def verification(ids):
     return (f"lance `{commande_confirmer(ids)}` : il revérifie la liste (une session redevenue active en sort, un "
             "dossier de travail dont le travail n'est pas dans main la garde) et rend en JSON les sessions à "
@@ -994,67 +978,51 @@ def verification(ids):
             "`session`, renvoie le même appel avec ce champ ; un autre refus : passe à la suivante.")
 
 
-def consigne(liste, sans_demander=False, questions=None):
-    """The text the hook hands to the session: a question to ask, never an order to archive (except the standing
-    agreement's pass, `sans_demander`, whose list never holds a session that carries `demander`)."""
-    if not sans_demander:
-        liste = list(liste) + list(questions or [])
-        return ("Mon Studio, rangement du jour (une fois par jour) : des sessions finies peuvent être rangées. N'archive "
-                "rien de toi-même. Réponds d'abord au message du PM comme d'habitude, puis termine ta réponse par la "
-                "question ci-dessous, sous « À trancher » (après tes autres questions s'il y en a), en remplaçant « Qn » "
-                "par le prochain numéro libre de cette session ; reprends le reste tel quel, liens compris :\n\n"
-                f"{question(liste)}\n\n"
-                "Si le PM répond 1 (ou oui) : " + verification([s['id'] for s in liste]) +
-                " S'il n'en accepte qu'une partie, archive celles-là seulement. Dis-lui ensuite en une ligne combien sont "
-                "rangées. S'il répond 2 : ne fais rien, la question reviendra plus tard.")
+def ligne_rappel(n, page=''):
+    """The one reminder line (PM, 2026-12-18): the number and the link to the block, never the list."""
+    lien_page = f'[les traiter dans Mon Studio]({page})' if page else 'les traiter dans Mon Studio'
+    return f'{n} sessions pourraient être rangées : {lien_page}.'
+
+
+def consigne(sans, rappel=0, page=''):
+    """The text the hook hands to the session: the silent pass of the standing agreement (its list never holds a
+    session that carries `demander`), and/or the reminder line. Never a list or a question for the PM."""
     parties = []
-    liste = liste[:ESSAI_MAX]
-    if liste:
-        n = len(liste)
-        lignes = '\n'.join(f"- {lien(s)} : {raison_en_clair(s['raison'], s['inactif'])}." for s in liste)
+    if sans:
+        n = len(sans)
+        lignes = '\n'.join(f"- {x['id']} ({x['titre'] or 'sans titre'})" for x in sans)
         parties.append(
             "Mon Studio, rangement (au plus une fois par heure, en journée) : le PM t'a donné un accord permanent, "
             "écrit dans ses règles, pour ranger sans lui demander les sessions finies que Mon Studio a vérifiées (réglage "
             f"`rangement_sans_demander`). {n} session{'s' if n > 1 else ''} :\n{lignes}\n"
-            "Réponds d'abord à son message comme d'habitude. Puis " + verification([s['id'] for s in liste]) +
-            " Termine ta réponse par une ligne « Rangé : N sessions finies, récupérables dans les archivées », "
-            "avec leurs titres liés ; si un archivage est refusé, dis-le dans cette ligne avec le motif de l'app.")
-    if questions:
+            "Réponds d'abord à son message comme d'habitude. Puis " + verification([x['id'] for x in sans]) +
+            " N'en dis rien dans ta réponse : ni ligne, ni liste, ni question. Le PM les voit dans Mon Studio "
+            "(« Rangées aujourd'hui »).")
+    if rappel:
         parties.append(
-            "Mon Studio, question de rangement du jour : ces sessions-ci ne partent jamais sans l'accord du PM "
-            "(ouvertes par lui, ou dont le dernier message annonçait une suite). N'archive aucune d'elles de toi-même. "
-            "Termine ta réponse par la question ci-dessous, sous « À trancher » (après tes autres questions s'il y en "
-            "a), en remplaçant « Qn » par le prochain numéro libre de cette session ; reprends le reste tel quel, liens "
-            f"compris :\n\n{question(questions)}\n\n"
-            "Si le PM répond 1 (ou oui) : " + verification([s['id'] for s in questions]) +
-            " S'il n'en accepte qu'une partie, archive celles-là seulement. S'il répond 2 : ne fais rien.")
+            "Mon Studio, rappel de rangement (toutes les deux semaines au plus) : termine ta réponse par cette seule "
+            "ligne, telle quelle, juste avant « À trancher » ou « Rien à faire de ton côté » ; n'en fais pas une "
+            f"question numérotée et n'ajoute aucune liste de sessions :\n\n{ligne_rappel(rappel, page)}")
     return '\n\n'.join(parties)
 
 
 def proposer(entree, maintenant=None, apercu=False):
-    """The day's proposal for this session ('' when none is due); noted in rangement-propose.json unless `apercu`."""
+    """The pass and the reminder for this session ('' when none is due); noted in rangement-propose.json unless
+    `apercu`."""
     maintenant = maintenant or time.time()
-    listes = a_proposer(entree, maintenant)
-    sans, questions = listes['sans'], listes['question']
-    if not sans and not questions:
+    r = a_proposer(entree, maintenant)
+    if not r['sans'] and not r['rappel']:
         return ''
-    sans_demander = reglages_proposition()[1]
-    texte = consigne(sans, sans_demander, questions)
+    texte = consigne(r['sans'], r['rappel'], page_mon_studio())
     if not apercu:
         precedente = lire_json(PROPOSE, {}) or {}
         precedente = precedente if isinstance(precedente, dict) else {}
-        proposees = deja_proposees(precedente, maintenant)
-        proposees.update({s['id']: maintenant for s in questions})
-        jour = time.strftime('%Y-%m-%d', time.localtime(maintenant))
         try:
-            ecrire_atomique(PROPOSE, {'jour': jour,
-                                      'session': os.environ.get('CLAUDE_CODE_HOST_SESSION_ID'),
-                                      'quand': maintenant if (sans or not sans_demander) else precedente.get('quand'),
-                                      'ids': [s['id'] for s in sans] if sans_demander else [s['id'] for s in questions],
-                                      'ids_question': [s['id'] for s in questions],
-                                      'jour_question': jour if questions else precedente.get('jour_question'),
-                                      'mode': 'sans_demander' if sans_demander else 'question',
-                                      'proposees': proposees})
+            ecrire_atomique(PROPOSE, {'session': os.environ.get('CLAUDE_CODE_HOST_SESSION_ID'),
+                                      'quand': maintenant if r['sans'] else precedente.get('quand'),
+                                      'ids': [x['id'] for x in r['sans']] or precedente.get('ids') or [],
+                                      'rappel_quand': maintenant if r['rappel'] else precedente.get('rappel_quand'),
+                                      'rappel_n': r['rappel'] or precedente.get('rappel_n')})
         except OSError:
             return ''
     return texte

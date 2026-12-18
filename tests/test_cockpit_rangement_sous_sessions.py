@@ -248,8 +248,8 @@ class Passe(unittest.TestCase):
     def test_at_most_once_an_hour_in_the_day(self):
         t = self.proposer(self.matin)
         self.assertIn('accord permanent', t)
-        self.assertIn(f'#{FILLE}', t)
-        self.assertIn('Rangé :', t)
+        self.assertIn(f'confirmer --ids {FILLE}', t)
+        self.assertNotIn('Rangé :', t)   # silent since 0.2.1 (PM, Q3, 2026-12-18)
         self.assertEqual(self.proposer(self.matin + 1800), '')          # within the hour
         self.liste(self.matin + 3600)
         self.assertTrue(self.proposer(self.matin + 3700))               # the next hour, same day
@@ -258,18 +258,17 @@ class Passe(unittest.TestCase):
         self.liste(self.matin - 3 * 3600)
         self.assertEqual(self.proposer(self.matin - 3 * 3600 + 60), '')    # 7 h
 
-    def test_a_question_stays_once_a_day(self):
+    def test_without_the_agreement_nothing_is_asked_in_the_session(self):
+        # Until 0.2.0 a question once a day; since 0.2.1 the block of Mon Studio, and a line every two weeks at most.
         (self.p / 'cockpit.json').write_text(json.dumps({}))
-        self.assertIn('Qn · Ranger 1 session finie ?', self.proposer(self.matin))
-        self.liste(self.matin + 2 * 3600)
-        self.assertEqual(self.proposer(self.matin + 2 * 3600 + 60), '')
+        self.assertEqual(self.proposer(self.matin), '')
 
-    def test_the_pm_kept_one_it_is_not_archived_without_asking(self):
-        (self.p / 'cockpit.json').write_text(json.dumps({}))
-        self.assertTrue(self.proposer(self.matin))                      # put to the PM as a question, he keeps it
-        (self.p / 'cockpit.json').write_text(json.dumps({'rangement_sans_demander': True}))
-        self.liste(self.matin + 2 * 3600)
-        self.assertEqual(self.proposer(self.matin + 2 * 3600 + 60), '')
+    def test_a_session_the_pm_kept_in_mon_studio_is_not_archived(self):
+        ancien = rg.GARDEES
+        rg.GARDEES = self.p / 'rangement-gardees.json'
+        self.addCleanup(setattr, rg, 'GARDEES', ancien)
+        rg.GARDEES.write_text(json.dumps({FILLE: {'titre': 'x', 'quand': self.matin - 60}}))
+        self.assertEqual(self.proposer(self.matin), '')
 
 
 class Description(unittest.TestCase):

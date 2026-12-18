@@ -188,6 +188,8 @@ td.deplie dl { display:grid; grid-template-columns:max-content minmax(0,1fr); ga
 td.deplie dt { color:var(--muted) } td.deplie dd { margin:0 }
 td.deplie code { font:14px var(--f-mono); background:var(--soft); padding:0 4px; border-radius:3px }
 td.deplie ul.attendu { margin:0; padding-left:18px; display:grid; gap:4px; font-size:15px }
+td.coche { width:28px; padding-right:0 } td.coche input { width:16px; height:16px; cursor:pointer }
+#a-ranger td.pourquoi { color:var(--muted); font-size:14px }
 .projets { display:grid; gap:10px }
 .projet { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 16px; min-width:0 }
 .projet h3 { font:600 18px/1.25 var(--f-display); color:var(--accent); margin:0 0 6px; display:flex; flex-wrap:wrap; gap:8px; align-items:baseline }
@@ -331,8 +333,8 @@ tr.retiree .titre { text-decoration:line-through }
   </section>
   <div class="boite" id="boite"><p class="empty" id="vide">Le tableau s'affiche dès que Mon Studio répond sur ton Mac.</p></div>
   <section id="bloc-a-ranger" hidden>
-    <h2 id="a-ranger-titre">Sessions finies à ranger</h2>
-    <p class="sous-titre">Finies, rien à trancher, ou abandonnées. « Ranger » copie la demande d'archivage : colle-la dans une nouvelle session (Cmd+N). Rien n'est archivé sans ce message de toi.</p>
+    <h2 id="a-ranger-titre">Sessions à archiver</h2>
+    <p class="sous-titre">Clique une ligne pour voir ce que la session attendait. Coche celles à ranger, « Garder » retire une session de ce bloc pour 30 jours. « Ranger les cochées » copie la demande d'archivage : colle-la dans une nouvelle session (Cmd+N). Rien n'est archivé sans ce message de toi.</p>
     <div class="boite" id="a-ranger" style="margin-top:10px"></div>
   </section>
   <section id="bloc-attendre" hidden>
@@ -383,7 +385,7 @@ tr.retiree .titre { text-decoration:line-through }
     auto: { actif: false, demandes: [], decisions: [] }, envoyes: {}, parSession: {},
     att: { actif: false, attentes: [] }, repondues: {}, repParSession: {}, vues: {}, echeance: 0,
     projet: FIXE, vue: null, clore: false, closes: {}, matinFaits: {}, reglesOuvert: false,
-    onglet: "tableau", entreOuverts: {}, lus: {}, lire: false, etapesCopiees: {}, rangerCopie: 0 };   // l'onglet n'est jamais retenu : chaque ouverture montre le tableau
+    onglet: "tableau", entreOuverts: {}, lus: {}, lire: false, etapesCopiees: {}, rangerCopie: 0, coches: {}, gardes: {} };   // l'onglet n'est jamais retenu : chaque ouverture montre le tableau
   var BASCULE_MS = 1000;   // un bouton qui vient de changer reste inactif une seconde : jamais un clic sur le mauvais sens
   // « ok » confirms a gesture done elsewhere: « C'est fait » (PM, 2026-11-17), the session still receives « Qn ok ».
   var LIBELLE_CHOIX = { go: "Go", oui: "Oui", ok: "C'est fait" };
@@ -986,7 +988,7 @@ tr.retiree .titre { text-decoration:line-through }
       // A session stopped for more than 48 h (PM, 2026-11-17): « Abandonner » takes the line off and proposes the session
       // for archiving (the « À ranger » block under the board, archived only on the PM's « Ranger »).
       if (gere && arretee(l) && age > 48 * 3600000)
-        agir += '<button type="button" class="fait" data-abandonner="' + esc(kr) + '" title="Abandonner : la ligne part et la session passe dans « Sessions finies à ranger », sous le tableau (10 secondes pour annuler)" aria-label="Abandonner">' + ICONE.abandonner + "</button>";
+        agir += '<button type="button" class="fait" data-abandonner="' + esc(kr) + '" title="Abandonner : la ligne part et la session passe dans « Sessions à archiver », sous le tableau (10 secondes pour annuler)" aria-label="Abandonner">' + ICONE.abandonner + "</button>";
       else if (gere && !faitSeul) agir += '<button type="button" class="fait" data-retirer="' + esc(kr) + '" title="Fait / Retirer du tableau : c\'est fait, ou plus d\'actualité, la ligne quitte le tableau (10 secondes pour annuler)" aria-label="Fait / Retirer du tableau">' + ICONE.fait + "</button>";
       // One button that says what it does: out of « D'abord », or into it; on a line he moved, it undoes his order.
       if (bande && kr && reclassementAllume() && etat.clore && etat.mcp) {
@@ -1078,21 +1080,34 @@ tr.retiree .titre { text-decoration:line-through }
           '<td class="quand">' + (jour ? '<span class="elapsed" title="' + esc(dateCourte(x.derniere)) + '">' + JOURS[jour.getDay()] + " " +
             jour.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }) + "</span>" : "") + "</td></tr>";
       }).join("") + "</tbody></table>" : "";
-    // « Ranger » (PM, Q5, 2026-11-18) : les sessions finies ou abandonnées, et un bouton qui copie la demande
-    // d'archivage écrite par le Mac (ranger_texte). L'app refuse cet archivage quand l'ordre vient d'un hook : le PM colle
-    // la demande lui-même dans une session, son message vaut accord. La page n'archive rien.
-    var ar = FIXE ? [] : (d.a_ranger || []);
+    // « Sessions à archiver » (PM, Q5, 2026-11-18, puis 2026-12-18) : les sessions finies, abandonnées ou en sommeil.
+    // Une ligne se déplie sur ce que la session attendait, pour décider ici plutôt que dans une session (Q2). Les
+    // sessions qui demandent son avis partent décochées. « Ranger les cochées » copie la demande d'archivage écrite par
+    // le Mac : l'app refuse cet archivage quand l'ordre vient d'un hook, le PM colle la demande lui-même dans une
+    // session, son message vaut accord. « Garder » la retire du bloc 30 jours. La page n'archive rien.
+    var ar = FIXE ? [] : (d.a_ranger || []).filter(function (x) { return !etat.gardes[x.id]; });
     $("bloc-a-ranger").hidden = !ar.length;
-    $("a-ranger-titre").textContent = ar.length === 1 ? "1 session finie à ranger" : ar.length + " sessions finies à ranger";
+    $("a-ranger-titre").textContent = ar.length === 1 ? "1 session à archiver" : ar.length + " sessions à archiver";
+    var cochees = ar.filter(cocheeRanger);
     $("a-ranger").innerHTML = ar.length ? "<table><tbody>" + ar.map(function (x) {
-      return '<tr><td class="session">' + bouton(x.id, x.titre || "Session sans titre", false, "Ouvrir la session") +
-        (x.abandon ? ' <span class="muted">abandonnée</span>' : "") + "</td></tr>";
-    }).join("") + "</tbody></table>" + (d.ranger_texte ? "<p>" + (etat.mcp ? '<button type="button" class="act k-task" data-ranger="1" title="Copie la demande d\'archivage, à coller dans une nouvelle session (Cmd+N)">' +
-      (etat.rangerCopie ? "Copié : colle-le dans une nouvelle session (Cmd+N)" : "Ranger") + "</button> " : "") +
+      var cle = "ranger:" + x.id, ouvert = !!etat.deplies[cle];
+      var resume = x.abandon ? "abandonnée" : x.attend ? "attend ta réponse" : x.suite ? "suite annoncée" : x.fil_rouge ? "fil rouge" : x.avis ? "à toi de voir" : "finie";
+      var corps = '<dl>' + (x.clair ? "<dt>Pourquoi ici</dt><dd>" + esc(x.clair) + "</dd>" : "") +
+        (x.attend && x.attend.length ? "<dt>Elle attendait</dt><dd><ul class=\"attendu\">" + x.attend.map(function (q) { return "<li>" + esc(q) + "</li>"; }).join("") + "</ul></dd>" : "") +
+        (x.suite ? "<dt>Suite annoncée</dt><dd>« " + esc(x.suite) + " »</dd>" : "") + "</dl>" +
+        '<p>' + bouton(x.id, "Ouvrir la session", false, "Ouvrir la session pour y répondre") +
+        (etat.mcp ? ' <button type="button" class="fait" data-garder-rangement="' + esc(x.id) + '" title="La garder : elle quitte ce bloc pour 30 jours, rien n\'est archivé">Garder</button>' : "") + "</p>";
+      return '<tr data-deplier="' + esc(cle) + '" tabindex="0" aria-expanded="' + ouvert + '">' +
+        '<td class="coche"><input type="checkbox" data-cocher-rangement="' + esc(x.id) + '"' + (cocheeRanger(x) ? " checked" : "") + ' aria-label="Cocher pour ranger"></td>' +
+        '<td class="session">' + esc(x.titre || "Session sans titre") + "</td>" +
+        '<td class="pourquoi">' + esc(resume) + "</td></tr>" +
+        '<tr class="detail"' + (ouvert ? "" : " hidden") + '><td class="coche"></td><td class="deplie" colspan="2"><div class="corps">' + corps + "</div></td></tr>";
+    }).join("") + "</tbody></table>" + (cochees.length && d.ranger_entete ? "<p>" + (etat.mcp ? '<button type="button" class="act k-task" data-ranger="1" title="Copie la demande d\'archivage des sessions cochées, à coller dans une nouvelle session (Cmd+N)">' +
+      (etat.rangerCopie ? "Copié : colle-le dans une nouvelle session (Cmd+N)" : "Ranger les cochées (" + cochees.length + ")") + "</button> " : "") +
       // The request itself, always visible and selectable (PM, 2026-11-20: nothing to copy in sight; the app's pane may
       // refuse the clipboard, so the text is there to select and copy by hand).
       '<span class="muted">La demande, à copier (Cmd+C) et coller dans une nouvelle session (Cmd+N) :</span></p>' +
-      '<textarea readonly class="demande-ranger" data-demande-archivage="1" rows="6" aria-label="Demande d\'archivage à copier">' + esc(d.ranger_texte) + "</textarea>" : "") : "";
+      '<textarea readonly class="demande-ranger" data-demande-archivage="1" rows="6" aria-label="Demande d\'archivage à copier">' + esc(demandeRanger(d, cochees)) + "</textarea>" : "") : "";
     // Les sessions finies que le rangement a archivées aujourd'hui (hooks/rangement.py) : leur titre, pour les rouvrir.
     var rangees = d.rangees || [];
     $("bloc-rangees").hidden = !rangees.length;
@@ -1148,10 +1163,11 @@ tr.retiree .titre { text-decoration:line-through }
   // sur le Mac et note les sessions du clic (ranger.json). Rien n'est archivé ici.
   async function ranger() {
     var d = etat.donnees;
-    if (!etat.mcp || !d || !d.ranger_texte) return;
-    copier(d.ranger_texte);
+    var cochees = (d && d.a_ranger || []).filter(function (x) { return !etat.gardes[x.id] && cocheeRanger(x); });
+    if (!etat.mcp || !d || !cochees.length) return;
+    copier(demandeRanger(d, cochees));
     try {
-      var r = await etat.mcp.callTool(SERVEUR, "ouvrir", { ranger: true }, { cache: false });
+      var r = await etat.mcp.callTool(SERVEUR, "ouvrir", { ranger: true, ids: cochees.map(function (x) { return x.id; }) }, { cache: false });
       var p = (r && r.payload) || {};
       if (p.copie) copier(p.copie);
       alerte("");
@@ -1162,6 +1178,24 @@ tr.retiree .titre { text-decoration:line-through }
       return;
     }
     etat.rangerCopie = Date.now();
+    rendre();
+  }
+  function cocheeRanger(x) { return x.id in etat.coches ? etat.coches[x.id] : !x.avis; }
+  function demandeRanger(d, cochees) {
+    return (d.ranger_entete || "") + "\n" + cochees.map(function (x) { return x.demande || ("- " + x.id); }).join("\n");
+  }
+  // « Garder » : la session quitte le bloc tout de suite, le Mac la tient à l'écart du rangement 30 jours.
+  async function garderRangement(b) {
+    var sid = b.getAttribute("data-garder-rangement");
+    if (!etat.mcp || !sid) return;
+    try {
+      await etat.mcp.callTool(SERVEUR, "ouvrir", { garder: sid }, { cache: false });
+    } catch (err) {
+      alerte(err && err.code === "cancelled" ? "Session non gardée : refusé dans l'app." : "Session non gardée (" + ((err && err.message) || "erreur") + ").");
+      return;
+    }
+    etat.gardes[sid] = 1;
+    etat.rangerCopie = 0;
     rendre();
   }
   async function copierEtape(bouton) {
@@ -2295,6 +2329,20 @@ tr.retiree .titre { text-decoration:line-through }
     if (pr) {
       ev.preventDefault(); ev.stopPropagation();
       ouvrirProjet(pr.getAttribute("data-projet") || "");
+      return;
+    }
+    var co = ev.target.closest && ev.target.closest("[data-cocher-rangement]");
+    if (co) {   // la case se coche sans déplier la ligne
+      ev.stopPropagation();
+      etat.coches[co.getAttribute("data-cocher-rangement")] = !!co.checked;
+      etat.rangerCopie = 0;
+      setTimeout(rendre, 0);
+      return;
+    }
+    var ga = ev.target.closest && ev.target.closest("[data-garder-rangement]");
+    if (ga) {
+      ev.preventDefault(); ev.stopPropagation();
+      garderRangement(ga);
       return;
     }
     var tr = ev.target.closest && ev.target.closest("tr[data-deplier]");
